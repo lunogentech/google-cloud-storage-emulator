@@ -1,6 +1,9 @@
 FROM rust:1-slim AS build
 ARG SDK_VERSION=1.23.0
 WORKDIR /suite
+# Opt in to the SDK's unstable parts: appendable objects and parallel uploads.
+ENV RUSTFLAGS="--cfg google_cloud_unstable_storage_bidi --cfg google_cloud_unstable_storage_parallel_upload"
+ENV RUSTDOCFLAGS=$RUSTFLAGS
 COPY Cargo.toml ./
 RUN sed -i "s/=SDK_VERSION/=${SDK_VERSION}/" Cargo.toml && mkdir -p src/bin && echo 'fn main() {}' | tee src/main.rs > src/bin/surface.rs && cargo build -q -j 6
 # rustdoc's JSON has exactly the public API; it needs the unstable flags.

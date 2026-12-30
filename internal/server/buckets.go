@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"google-cloud-storage-emulator/internal/discovery"
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/discovery"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 type handler func(*call) (any, error)
@@ -179,6 +179,8 @@ func (s *Server) normalizeBucket(a, old store.Attrs) error {
 				return store.Invalid("Soft delete retention duration must be 0 or between 7 and 90 days.")
 			}
 			p["effectiveTime"] = now
+		} else if t := old.Str("softDeletePolicy", "effectiveTime"); t != "" {
+			p["effectiveTime"] = t
 		}
 		p["retentionDurationSeconds"] = itoa(d)
 		if d == 0 {
@@ -210,13 +212,17 @@ func (s *Server) normalizeBucket(a, old store.Attrs) error {
 		p := sub(a, "autoclass")
 		if a.Bool("autoclass", "enabled") != old.Bool("autoclass", "enabled") || old.Get("autoclass") == nil {
 			p["toggleTime"] = now
+		} else {
+			p["toggleTime"] = old.Get("autoclass", "toggleTime")
 		}
 		if a.Bool("autoclass", "enabled") {
-			if p["terminalStorageClass"] == nil {
+			if a.Str("autoclass", "terminalStorageClass") == "" {
 				p["terminalStorageClass"] = "NEARLINE"
 			}
 			if a.Str("autoclass", "terminalStorageClass") != old.Str("autoclass", "terminalStorageClass") {
 				p["terminalStorageClassUpdateTime"] = now
+			} else {
+				p["terminalStorageClassUpdateTime"] = old.Get("autoclass", "terminalStorageClassUpdateTime")
 			}
 		}
 	}
@@ -348,6 +354,9 @@ func patchBucket(c *call) (any, error) {
 	}
 	put := c.r.Method == "PUT"
 	b, err := c.st.UpdateBucket(c.v["bucket"], c.conds("if"), func(b *store.Bucket) error {
+		if err := c.checkUpdate(store.MetaETag(b.Metageneration)); err != nil {
+			return err
+		}
 		old := b.Attrs.Clone()
 		if v, ok := body["location"].(string); ok && !strings.EqualFold(v, old.Str("location")) {
 			return store.Invalid("The location of a bucket cannot be changed.")
@@ -372,6 +381,7 @@ func patchBucket(c *call) (any, error) {
 				delete(b.Attrs, k)
 			}
 		}
+		c.clearFields(b.Attrs, "location", "locationType", "objectRetention", "customPlacementConfig")
 		mergePatch(b.Attrs, body)
 		bucketDefaults(b.Attrs) // a null resets to the default
 		if v := c.q.Get("predefinedAcl"); v != "" {
@@ -436,10 +446,10 @@ func storageLayout(c *call) (any, error) {
 
 // operation records a long-running operation. Work is done synchronously, so
 // it is always complete.
-func (c *call) operation(bucket, typ string, response map[string]any) (any, error) {
+func (c *call) operation(bucket, typ string, metadata, response map[string]any) (any, error) {
 	now := discovery.FormatTime(c.st.Now())
-	op := map[string]any{"kind": "storage#operation", "done": true, "response": response,
-		"metadata": map[string]any{"commonMetadata": map[string]any{"type": typ, "createTime": now, "endTime": now, "updateTime": now, "progressPercent": 100}}}
+	metadata["commonMetadata"] = map[string]any{"type": typ, "createTime": now, "endTime": now, "updateTime": now, "progressPercent": 100}
+	op := map[string]any{"kind": "storage#operation", "done": true, "response": response, "metadata": metadata}
 	id, err := c.st.AddOperation(bucket, op)
 	if err != nil {
 		return nil, err
@@ -686,6 +696,12 @@ func getFolder(c *call) (any, error) {
 
 func listFolders(c *call) (any, error) {
 	prefix, delim := c.q.Get("prefix"), c.q.Get("delimiter")
+	if !c.managed() && prefix != "" && !strings.HasSuffix(prefix, "/") {
+		return nil, store.Invalid("The prefix of a folder listing must end with a slash.")
+	}
+	if delim != "" && delim != "/" {
+		return nil, store.Invalid("The only supported delimiter is '/'.")
+	}
 	all, err := c.st.ListFolders(c.v["bucket"], c.managed(), prefix)
 	if err != nil {
 		return nil, err
@@ -716,6 +732,7 @@ func updateManagedFolder(c *call) (any, error) {
 		return nil, err
 	}
 	f, err := c.st.UpdateFolder(c.v["bucket"], c.folder(), true, c.conds("if"), func(f *store.Folder) error {
+		c.clearFields(f.Attrs)
 		if v, ok := body["rapidCacheConfig"]; ok {
 			mergePatch(f.Attrs, map[string]any{"rapidCacheConfig": v})
 		}
@@ -735,7 +752,7 @@ func deleteFolderRecursive(c *call) (any, error) {
 	if err := c.st.DeleteFolder(c.v["bucket"], c.folder(), false, true, true, c.conds("if")); err != nil {
 		return nil, err
 	}
-	return c.operation(c.v["bucket"], "delete-folder-recursive", map[string]any{})
+	return c.operation(c.v["bucket"], "delete-folder-recursive", map[string]any{"folderId": c.folder()}, map[string]any{})
 }
 
 func renameFolder(c *call) (any, error) {
@@ -743,7 +760,7 @@ func renameFolder(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.operation(c.v["bucket"], "rename-folder", c.renderFolder(f))
+	return c.operation(c.v["bucket"], "rename-folder", map[string]any{"sourceFolderId": c.v["sourceFolder"], "destinationFolderId": c.v["destinationFolder"]}, c.renderFolder(f))
 }
 
 // ---- IAM ----

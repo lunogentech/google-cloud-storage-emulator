@@ -10,6 +10,7 @@ import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.BlobInfo;
 import com.google.cloud.storage.BlobWriteSessionConfigs;
 import com.google.cloud.storage.Bucket;
+import com.google.cloud.storage.GrpcStorageOptions;
 import com.google.cloud.storage.HmacKey;
 import com.google.cloud.storage.HmacKey.HmacKeyState;
 import com.google.cloud.storage.HttpStorageOptions;
@@ -87,15 +88,11 @@ class Others extends Support {
   static void register() {
     resources();
     transfers();
-    String control = "grpc: folders are in the separate google-cloud-storage-control package";
-    blocked("folder.crud", control);
-    blocked("folder.rename", control);
-    blocked("managed_folder.crud", control);
     client();
   }
 
   private static void resources() {
-    feature("notification.crud", () -> {
+    httpOnly("notification.crud", () -> {
       Bucket b = bucket("notif");
       String topic = "projects/java-project/topics/topic";
       Notification n = gcs.createNotification(b.getName(), NotificationInfo.newBuilder(topic).setEventTypes(NotificationInfo.EventType.OBJECT_FINALIZE).setObjectNamePrefix("p/")
@@ -112,7 +109,7 @@ class Others extends Support {
       eq(tuple(gcs.deleteNotification(b.getName(), n.getNotificationId()), gcs.getNotification(b.getName(), n.getNotificationId())), tuple(true, null));
     });
 
-    feature("hmac.crud", () -> {
+    httpOnly("hmac.crud", () -> {
       var account = ServiceAccount.of("java@x.iam.gserviceaccount.com");
       HmacKey key = gcs.createHmacKey(account, CreateHmacKeyOption.projectId(PROJECT));
       HmacKey.HmacKeyMetadata k = key.getMetadata();
@@ -140,9 +137,9 @@ class Others extends Support {
       gcs.deleteHmacKey(off, DeleteHmacKeyOption.dedupe(DeleteHmacKeyOption.userProject("x"), DeleteHmacKeyOption.userProject(PROJECT)));
     });
 
-    feature("project.service_account", () -> check(gcs.getServiceAccount(PROJECT).getEmail().contains("@"), "e-mail"));
+    httpOnly("project.service_account", () -> check(gcs.getServiceAccount(PROJECT).getEmail().contains("@"), "e-mail"));
 
-    feature("batch.requests", () -> {
+    httpOnly("batch.requests", () -> {
       Bucket b = filled(bucket("batch"), "a", "b", "c", "d");
       StorageBatch batch = gcs.batch();
       StorageBatchResult<Boolean> deleted = batch.delete(b.getName(), "a"), missing = batch.delete(b.getName(), "missing"), stale = batch.delete(BlobId.of(b.getName(), "b"), BlobSourceOption.generationMatch(1));
@@ -215,10 +212,10 @@ class Others extends Support {
       eq(tuple(Files.readString(dir.resolve("a")), Files.readString(dir.resolve("sub/b"))), tuple("data", "data"));
     });
 
-    feature("transfer.chunked_upload", () -> {
+    feature("transfer.chunked_upload", GRPC ? "parallel composite upload; MultipartUploadClient is only for the HTTP transport" : null, () -> {
       Bucket b = bucket("tm-mpu");
       compositeUpload(b);
-      multipartUpload(b);
+      if (!GRPC) multipartUpload(b);
     });
 
     feature("transfer.chunked_download", () -> {
@@ -325,7 +322,7 @@ class Others extends Support {
       String name = encoded.uploads().get(0).key();
       eq(tuple(name.equals(key), URLDecoder.decode(name, StandardCharsets.UTF_8), encoded.encodingType()), tuple(false, key, "url"));
     }, () -> {
-      Bucket locked = bucket(com.google.cloud.storage.BucketInfo.newBuilder("java-tm-lock"), BucketTargetOption.enableObjectRetention(true));
+      Bucket locked = bucket(com.google.cloud.storage.BucketInfo.newBuilder(PREFIX + "tm-lock"), BucketTargetOption.enableObjectRetention(true));
       var until = OffsetDateTime.now(ZoneOffset.UTC).plusHours(1).withNano(0);
       var request = CreateMultipartUploadRequest.builder().bucket(locked.getName()).key("o").objectLockMode(ObjectLockMode.valueOfStrict("GOVERNANCE")).objectLockRetainUntilDate(until).build();
       eq(tuple(request.objectLockMode(), request.objectLockRetainUntilDate()), tuple(ObjectLockMode.GOVERNANCE, until));
@@ -352,46 +349,51 @@ class Others extends Support {
     });
   }
 
+  /** Lets the next requests for objects of the bucket fail: the given kind of the JSON API, or a method of the gRPC API. */
+  private static void unavailable(Bucket b, String method, String path, String rpc, int times) throws Exception {
+    fault(GRPC ? Map.of("path", rpc + "?bucket=projects/_/buckets/" + b.getName(), "status", 503, "times", times) : Map.of("method", method, "path", path, "status", 503, "times", times));
+  }
+
   private static void client() {
     feature("client.emulator_env", () -> {
-      HttpStorageOptions options = StorageOptions.http().setProjectId(PROJECT).setCredentials(NoCredentials.getInstance()).build();
+      StorageOptions options = transport().setProjectId(PROJECT).setCredentials(NoCredentials.getInstance()).build();
       if (!options.getHost().startsWith(HOST)) throw new Verdict("na", "STORAGE_EMULATOR_HOST is not read, the host stays " + options.getHost() + "; setHost is needed");
-      eq(options.getService().create(com.google.cloud.storage.BucketInfo.of("java-env")).exists(), true);
+      eq(options.getService().create(com.google.cloud.storage.BucketInfo.of(PREFIX + "env")).exists(), true);
     });
 
     feature("client.endpoint_option", () -> {
-      var options = StorageOptions.newBuilder().setHost(HOST).setProjectId(PROJECT).setCredentials(signer).setHeaderProvider(FixedHeaderProvider.create("User-Agent", "matrix"))
+      var options = (GRPC ? transport() : StorageOptions.newBuilder()).setHost(HOST).setProjectId(PROJECT).setCredentials(GRPC ? NoCredentials.getInstance() : signer).setHeaderProvider(FixedHeaderProvider.create("User-Agent", "matrix"))
           .setClientLibToken("gccl").build();
       eq(tuple(options.getHost(), options.getProjectId(), options.getUniverseDomain()), tuple(HOST, PROJECT, null));
       try (Storage c = options.getService()) {
-        eq(c.create(com.google.cloud.storage.BucketInfo.of("java-endpoint")).create("o", bytes("data")).getContent(), bytes("data"));
+        eq(c.create(com.google.cloud.storage.BucketInfo.of(PREFIX + "endpoint")).create("o", bytes("data")).getContent(), bytes("data"));
       }
-      eq(options.toBuilder().setHost(HOST + "/").build().getService().get("java-endpoint").getName(), "java-endpoint");
-      telemetry(fresh(gcs.get("java-endpoint")));
+      eq(options.toBuilder().setHost(HOST + "/").build().getService().get(PREFIX + "endpoint").getName(), PREFIX + "endpoint");
+      telemetry(fresh(gcs.get(PREFIX + "endpoint")));
       optionValues();
     });
 
-    feature("client.error_details", () -> {
-      StorageException e = raises(404, () -> gcs.list("java-nope"));
-      eq(tuple(e.getCode(), e.getReason(), e.getMessage().contains("does not exist"), e.isRetryable()), tuple(404, "notFound", true, false));
+    feature("client.error_details", GRPC ? "code and message; the reason would come from google.rpc.ErrorInfo, which the emulator does not send" : null, () -> {
+      StorageException e = raises(404, () -> gcs.list(PREFIX + "nope"));
+      eq(tuple(e.getCode(), e.getReason(), e.getMessage().contains("does not exist"), e.isRetryable()), tuple(404, GRPC ? null : "notFound", true, false));
       StorageException conflict = raises(412, () -> put(filled(bucket("errors"), "o"), "o", "x", BlobTargetOption.doesNotExist()));
-      eq(tuple(conflict.getReason(), conflict.getLocation()), tuple("conditionNotMet", "If-Match"));
+      if (!GRPC) eq(tuple(conflict.getReason(), conflict.getLocation()), tuple("conditionNotMet", "If-Match"));
     });
 
     feature("client.retry", () -> {
       Bucket b = filled(bucket("retry"), "retry-me");
-      fault(Map.of("method", "GET", "path", "retry-me", "status", 503, "times", 2));
+      unavailable(b, "GET", "java-retry/o/retry-me", "GetObject", 2);
       eq(b.get("retry-me").getSize(), 4L);
-      fault(Map.of("method", "POST", "path", "java-retry/o?", "status", 503, "times", 2));
+      unavailable(b, "POST", "java-retry/o?", "WriteObject", 2);
       put(b, "o", "x", BlobTargetOption.doesNotExist());
-      fault(Map.of("method", "PUT", "path", "java-retry/o?", "status", 503, "times", 2));
+      unavailable(b, "PUT", "java-retry/o?", "WriteObject", 2);
       Uploads.write(gcs.writer(blob(b, "w").build(), BlobWriteOption.doesNotExist()), DATA);
       eq(b.get("w").getContent(), DATA);
       // without a precondition an upload is not idempotent
-      fault(Map.of("method", "POST", "path", "java-retry/o?", "status", 503, "times", 1));
+      unavailable(b, "POST", "java-retry/o?", "WriteObject", 1);
       raises(503, () -> put(b, "p"));
       Storage eager = options().setStorageRetryStrategy(StorageRetryStrategy.getUniformStorageRetryStrategy()).build().getService();
-      fault(Map.of("method", "POST", "path", "java-retry/o?", "status", 503, "times", 2));
+      unavailable(b, "POST", "java-retry/o?", "WriteObject", 2);
       eq(eager.create(blob(b, "p").build(), bytes("x")).getSize(), 1L);
       // a strategy put together from the handlers of the others
       var own = new StorageRetryStrategy() {
@@ -399,18 +401,18 @@ class Others extends Support {
         public ResultRetryAlgorithm<?> getNonidempotentHandler() { return StorageRetryStrategy.getDefaultStorageRetryStrategy().getIdempotentHandler(); }
       };
       Storage mixed = options().setStorageRetryStrategy(own).build().getService();
-      fault(Map.of("method", "POST", "path", "java-retry/o?", "status", 503, "times", 1));
+      unavailable(b, "POST", "java-retry/o?", "WriteObject", 1);
       eq(mixed.create(blob(b, "q").build(), bytes("x")).getSize(), 1L);
-      fault(Map.of("method", "GET", "path", "retry-me", "status", 503, "times", 1));
+      unavailable(b, "GET", "java-retry/o/retry-me", "GetObject", 1);
       eq(mixed.get(b.getName(), "retry-me").getSize(), 4L);
-      fault(Map.of("method", "GET", "path", "retry-me", "status", 503, "times", 1));
+      unavailable(b, "GET", "java-retry/o/retry-me", "GetObject", 1);
       Storage once = options().setRetrySettings(ServiceOptions.getNoRetrySettings()).build().getService();
       raises(503, () -> once.get(b.getName(), "retry-me"));
     });
 
     feature("client.retry_download", () -> {
-      Blob o = bucket("retry-down").create("broken", DATA);
-      Map<String, ?> cut = Map.of("method", "GET", "path", "/broken", "truncate", MB);
+      Blob o = bucket("broken").create("broken", DATA);
+      Map<String, ?> cut = GRPC ? Map.of("path", "ReadObject?bucket=projects/_/buckets/java-grpc-broken", "truncate", MB) : Map.of("method", "GET", "path", "java-broken/o/broken", "truncate", MB);
       List<Callable<byte[]>> reads = List.of(o::getContent, () -> Downloads.download(o), () -> readAll(o.reader()));
       for (var read : reads) {
         fault(cut);
@@ -431,20 +433,23 @@ class Others extends Support {
   private static void optionValues() throws Exception {
     var headers = FixedHeaderProvider.create("User-Agent", "matrix");
     var tracer = BaseApiTracerFactory.getInstance();
+    var wire = GRPC ? GrpcStorageOptions.defaults().getDefaultTransportOptions() : StorageOptions.getDefaultHttpTransportOptions();
     var o = options().setCredentials(signer).setHeaderProvider(headers).setClientLibToken("gccl").setQuotaProjectId("payer-project").setUseJwtAccessWithScope(true).setApiTracerFactory(tracer)
-        .setTransportOptions(StorageOptions.getDefaultHttpTransportOptions()).build();
+        .setTransportOptions(wire).build();
     eq(tuple(o.getCredentials(), o.getClientLibToken(), o.getQuotaProjectId(), o.getUseJwtAccessWithScope(), o.getApiTracerFactory(), o.getTransportOptions(), o.hasExplicitHost()),
-        tuple(signer, "gccl", "payer-project", true, tracer, StorageOptions.getDefaultHttpTransportOptions(), true));
+        tuple(signer, "gccl", "payer-project", true, tracer, wire, true));
     eq(tuple(o.getUserAgent(), o.getMergedHeaderProvider(FixedHeaderProvider.create("x-a", "b")).getHeaders()), tuple("matrix", Map.of("User-Agent", "matrix", "x-a", "b")));
     eq(tuple(o.getLibraryVersion(), o.getApplicationName().startsWith("matrix "), o.getApplicationName().contains(ServiceOptions.getLibraryName())), tuple(StorageOptions.version(), true, true));
     eq(tuple(o.getRetrySettings().getInitialRetryDelayDuration(), o.getScopedCredentials() != null, o.getResolvedHost("storage")), tuple(Duration.ofMillis(50), true, HOST));
-    eq(o.getService().list(Storage.BucketListOption.prefix("java-endpoint")).streamAll().count(), 1L);
-    var universe = StorageOptions.http().setProjectId(PROJECT).setCredentials(NoCredentials.getInstance()).setUniverseDomain("universe.test").build();
-    eq(tuple(universe.getUniverseDomain(), universe.resolveUniverseDomain(), universe.getResolvedApiaryHost("storage")), tuple("universe.test", "universe.test", "https://storage.universe.test/"));
+    var open = GRPC ? ((GrpcStorageOptions.Builder) o.toBuilder()).setAttemptDirectPath(false).setAttemptDirectPathXdsOverInterconnect(false).setEnableGrpcClientMetrics(false)
+        .setTerminationAwaitJavaTimeDuration(Duration.ofSeconds(1)).setCredentials(NoCredentials.getInstance()).build() : o; // no credentials over plain text
+    eq(open.getService().list(Storage.BucketListOption.prefix(PREFIX + "endpoint")).streamAll().count(), 1L);
+    var universe = transport().setProjectId(PROJECT).setCredentials(NoCredentials.getInstance()).setUniverseDomain("universe.test").build();
+    eq(tuple(universe.getUniverseDomain(), universe.resolveUniverseDomain(), universe.getResolvedApiaryHost("storage")), tuple("universe.test", "universe.test", "https://storage.universe.test" + (GRPC ? "" : "/")));
     eq(options().setServiceFactory(ignored -> gcs).build().getService(), gcs);
   }
 
-  /** Traces and metrics of the client through a user-supplied OpenTelemetry. */
+  /** Traces and metrics of the client through a user-supplied OpenTelemetry. The gRPC transport accepts the metric options, but records nothing. */
   private static void telemetry(Bucket b) {
     var spans = Collections.synchronizedList(new ArrayList<String>());
     var metrics = Collections.synchronizedList(new ArrayList<String>());
@@ -466,12 +471,12 @@ class Others extends Support {
       public CompletableResultCode shutdown() { return CompletableResultCode.ofSuccess(); }
     })).build();
     OpenTelemetry otel = OpenTelemetrySdk.builder().setTracerProvider(traces).build();
-    HttpStorageOptions options = options().setOpenTelemetry(otel).setMeterProvider(meters).setEnableOtelMetrics(true).setEnableOtelDebugMetrics(true).setMetricInterval(Duration.ofSeconds(1)).build();
+    StorageOptions options = options().setOpenTelemetry(otel).setMeterProvider(meters).setEnableOtelMetrics(true).setEnableOtelDebugMetrics(true).setMetricInterval(Duration.ofSeconds(1)).build();
     eq(tuple(options.getOpenTelemetry(), options.getMeterProvider(), options.isEnableOtelMetrics(), options.isEnableOtelDebugMetrics(), options.getMetricInterval()),
         tuple(otel, meters, true, true, Duration.ofSeconds(1)));
     var out = new ByteArrayOutputStream();
     options.getService().downloadTo(BlobId.of(b.getName(), "o"), out);
     meters.forceFlush().join(5, java.util.concurrent.TimeUnit.SECONDS);
-    check(spans.stream().anyMatch(s -> s.contains("downloadTo")) && !metrics.isEmpty(), "spans " + spans + ", metrics " + metrics);
+    check(spans.stream().anyMatch(s -> s.contains("downloadTo")) && GRPC == metrics.isEmpty(), "spans " + spans + ", metrics " + metrics);
   }
 }

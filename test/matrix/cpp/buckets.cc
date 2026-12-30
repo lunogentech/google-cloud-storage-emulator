@@ -3,8 +3,8 @@
 #include <algorithm>
 
 FEATURE("bucket.create") {
-  auto const b = client().CreateBucket("cpp-create", gcs::BucketMetadata()).value();
-  eq(b.name(), "cpp-create");
+  auto const b = client().CreateBucket(PREFIX + "create", gcs::BucketMetadata()).value();
+  eq(b.name(), PREFIX + "create");
   eq(b.location(), "US");
   eq(b.storage_class(), gcs::storage_class::Standard());
   eq(b.metageneration(), 1);
@@ -12,8 +12,8 @@ FEATURE("bucket.create") {
 
 FEATURE("bucket.create_options") {
   auto const meta = gcs::BucketMetadata().set_location("EU").set_storage_class(gcs::storage_class::Nearline()).upsert_label("a", "b");
-  ok(client().CreateBucketForProject("cpp-options", PROJECT, meta).status());
-  auto const b = fresh("cpp-options");
+  ok(client().CreateBucketForProject(PREFIX + "options", PROJECT, meta).status());
+  auto const b = fresh(PREFIX + "options");
   eq(b.location(), "EU");
   eq(b.location_type(), "multi-region");
   eq(b.storage_class(), "NEARLINE");
@@ -22,7 +22,7 @@ FEATURE("bucket.create_options") {
 
 FEATURE("bucket.create_duplicate") {
   bucket("dup");
-  auto const again = client().CreateBucket("cpp-dup", gcs::BucketMetadata());
+  auto const again = client().CreateBucket(PREFIX + "dup", gcs::BucketMetadata());
   fails(409, again);
   eq(again.status().code(), StatusCode::kAlreadyExists);
 }
@@ -31,7 +31,7 @@ FEATURE("bucket.create_predefined_acl") {
   using Acl = gcs::PredefinedAcl;
   using DefaultAcl = gcs::PredefinedDefaultObjectAcl;
   auto const make = [](std::string const& name, Acl acl, DefaultAcl default_acl) {
-    return client().CreateBucket("cpp-predef-" + name, gcs::BucketMetadata(), acl, default_acl, gcs::Projection::Full()).value();
+    return client().CreateBucket(PREFIX + "predef-" + name, gcs::BucketMetadata(), acl, default_acl, gcs::Projection::Full()).value();
   };
   auto b = make("public", Acl::PublicRead(), DefaultAcl::PublicRead());
   eq(role_of(b.acl(), "allUsers"), "READER");
@@ -54,41 +54,43 @@ FEATURE("bucket.create_predefined_acl") {
 
 FEATURE("bucket.get") {
   bucket("get");
-  auto const b = client().GetBucketMetadata("cpp-get", gcs::Projection::Full()).value();
-  eq(b.id(), "cpp-get");
+  auto const b = client().GetBucketMetadata(PREFIX + "get", gcs::Projection::Full()).value();
+  eq(b.id(), PREFIX + "get");
   eq(b.kind(), "storage#bucket");
   CHECK(!b.etag().empty() && !b.self_link().empty() && b.project_number() > 0 && b.updated() >= b.time_created());
   CHECK(Clock::now() - b.time_created() < 60s && b.time_created() - Clock::now() < 60s);
   CHECK(b.has_owner() && b.owner().entity.rfind("project-owners-", 0) == 0);
-  CHECK(!client().GetBucketMetadata("cpp-get", gcs::Projection::NoAcl()).value().has_owner());
-  fails(304, client().GetBucketMetadata("cpp-get", gcs::IfMetagenerationNotMatch(1)));
+  if (!GRPC) CHECK(!client().GetBucketMetadata(PREFIX + "get", gcs::Projection::NoAcl()).value().has_owner());  // not sent over gRPC
+  fails(304, client().GetBucketMetadata(PREFIX + "get", gcs::IfMetagenerationNotMatch(1)));
 }
 
 FEATURE("bucket.missing") {
-  fails(404, client().GetBucketMetadata("cpp-missing"));
-  fails(404, client().DeleteBucket("cpp-missing"));
+  fails(404, client().GetBucketMetadata(PREFIX + "missing"));
+  fails(404, client().DeleteBucket(PREFIX + "missing"));
 }
 
 FEATURE("bucket.list") {
   for (auto const* n : {"list-a", "list-b"}) bucket(n);
-  Names const both{"cpp-list-a", "cpp-list-b"};
-  eq(names(client().ListBuckets(gcs::Prefix("cpp-list-"))), both);
-  eq(names(client().ListBucketsForProject(PROJECT, gcs::Prefix("cpp-list-"), gcs::Projection::Full())), both);
+  Names const both{PREFIX + "list-a", PREFIX + "list-b"};
+  gcs::Prefix const prefix(PREFIX + "list-");
+  eq(names(client().ListBuckets(prefix)), both);
+  eq(names(client().ListBucketsForProject(PROJECT, prefix, gcs::Projection::Full())), both);
   eq(names(client().ListBuckets(gcs::OverrideDefaultProject("other-project"))), Names{});
   auto const all = names(client().ListBuckets());
-  CHECK(std::count(all.begin(), all.end(), "cpp-list-a") == 1);
+  CHECK(std::count(all.begin(), all.end(), both[0]) == 1);
 }
 
 FEATURE("bucket.list_paged") {
   for (auto const* n : {"page-a", "page-b", "page-c"}) bucket(n);
+  gcs::Prefix const prefix(PREFIX + "page-");
   std::vector<Names> pages;
-  for (auto& page : client().ListBucketsExtended(gcs::Prefix("cpp-page-"), gcs::MaxResults(1), gcs::ReturnPartialSuccess(true))) {
+  for (auto& page : client().ListBucketsExtended(prefix, gcs::MaxResults(1), gcs::ReturnPartialSuccess(true))) {
     pages.emplace_back();
     for (auto const& b : page.value().buckets) pages.back().push_back(b.name());
     eq(page->unreachable, Names{});
   }
-  eq(pages, std::vector<Names>{{"cpp-page-a"}, {"cpp-page-b"}, {"cpp-page-c"}});
-  eq(names(client().ListBuckets(gcs::Prefix("cpp-page-"), gcs::MaxResults(1))).size(), 3U);
+  eq(pages, std::vector<Names>{{PREFIX + "page-a"}, {PREFIX + "page-b"}, {PREFIX + "page-c"}});
+  eq(names(client().ListBuckets(prefix, gcs::MaxResults(1))).size(), 3U);
 }
 
 FEATURE("bucket.update_labels") {
@@ -134,10 +136,14 @@ FEATURE("bucket.user_project") {
   auto const b = bucket("userproject", gcs::BucketMetadata().set_billing(gcs::BucketBilling(true)));
   CHECK(fresh(b).billing().requester_pays);
   gcs::UserProject const payer("payer-project");
+  auto const paid = Options{}.set<gc::UserProjectOption>("payer-project");
   put(b, "o", "data", payer);
   eq(read(b, "o", payer), "data");
   eq(list(b, payer), Names{"o"});
-  eq(client().GetBucketMetadata(b, Options{}.set<gc::UserProjectOption>("payer-project")).value().name(), b);
+  if (GRPC) note("the UserProject request option is silently ignored over gRPC, only UserProjectOption is sent");
+  put(b, "p", "data", paid);
+  eq(read(b, "p", paid), "data");
+  eq(client().GetBucketMetadata(b, paid).value().name(), b);
   ok(client().DeleteObject(b, "o", payer, gcs::QuotaUser("quota"), gcs::UserIp("192.0.2.1")));
   patch(b, gcs::BucketMetadataPatchBuilder().SetBilling(false));
   CHECK(!fresh(b).billing_as_optional().value_or(gcs::BucketBilling()).requester_pays);

@@ -113,6 +113,11 @@ func (d *Doc) Match(httpMethod, escapedPath string) (m *Method, vars map[string]
 	return nil, nil, pathKnown
 }
 
+// Method returns the method with an ID that must exist.
+func (d *Doc) Method(id string) *Method {
+	return d.Methods[slices.IndexFunc(d.Methods, func(m *Method) bool { return m.ID == id })]
+}
+
 func (m *Method) match(parts []string) (map[string]string, bool) {
 	if len(parts) != len(m.segments) {
 		return nil, false

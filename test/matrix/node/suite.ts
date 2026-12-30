@@ -1,4 +1,4 @@
-/** @google-cloud/storage (Node.js) against the emulator. */
+/** @google-cloud/storage and @google-cloud/storage-control (Node.js) against the emulator. */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
@@ -7,7 +7,7 @@ import {request, type IncomingHttpHeaders} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {buffer} from 'node:stream/consumers';
-import {Readable} from 'node:stream';
+import {Readable, type Transform} from 'node:stream';
 import {finished, pipeline} from 'node:stream/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {gunzipSync, gzipSync} from 'node:zlib';
@@ -16,14 +16,18 @@ import {
   type GaxiosInterceptor, type GaxiosOptionsPrepared, type GetFilesOptions, HashStreamValidator, IdempotencyStrategy, MultiPartUploadError,
   type SaveOptions, Storage, type StorageOptions, TransferManager,
 } from '@google-cloud/storage';
+import {StorageControlClient} from '@google-cloud/storage-control';
 import {GoogleAuth, PassThroughClient} from 'google-auth-library';
-import {blocked, emit, eq, feature, na, notAvailable, raises, run, surface} from './harness.ts';
+import {grpc} from 'google-gax';
+import {emit, eq, feature, na, notAvailable, raises, run, surface} from './harness.ts';
 
 const HOST = process.env.STORAGE_EMULATOR_HOST!;
 const PROJECT = 'node-project';
 const SA = '/fixtures/service-account.json';
 const client = (options: StorageOptions = {}) => new Storage({projectId: PROJECT, authClient: new PassThroughClient(), ...options});
 const storage = client();
+const {hostname, port} = new URL(HOST);
+const control = new StorageControlClient({servicePath: hostname, port, sslCreds: grpc.credentials.createInsecure()});
 const MB = 1 << 20;
 const CHUNK = 256 * 1024;
 const DATA = Buffer.concat([Buffer.alloc(3 * MB, Uint8Array.from({length: 256}, (_, i) => i)), Buffer.from('tail')]);
@@ -55,7 +59,7 @@ const read = async (f: File, options: DownloadOptions = {}) => (await f.download
 const text = async (f: File, options?: DownloadOptions) => String(await read(f, options));
 const exists = async (x: Bucket | File) => (await x.exists())[0];
 const generation = (f: File) => Number(f.metadata.generation);
-const names = (list: {name?: string}[]) => list.map(x => x.name);
+const names = (list: {name?: string | null}[]) => list.map(x => x.name);
 const list = async (b: Bucket, query?: GetFilesOptions) => names((await b.getFiles(query ?? {}))[0]);
 const collect = async (s: Readable) => names(await s.toArray());
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('base64');
@@ -775,6 +779,8 @@ feature('object.contexts', async () => {
   const m = await meta(f);
   eq(contextValues(m), {dept: 'hr', tier: '1'});
   assert(m.contexts?.custom?.dept?.createTime && m.contexts.custom.dept.updateTime);
+  const [full] = await control.viewObjectFullContext({name: control.objectPath('_', b.name, 'o'), contextKey: 'dept'});
+  eq([full.type, full.key, full.value, !!full.createTime], ['CUSTOM', 'dept', 'hr', true]);
   await f.setMetadata({contexts: contexts({dept: 'it', tier: null})});
   eq(contextValues(await meta(f)), {dept: 'it'});
   await f.copy('copied', {contexts: {custom: {dept: {value: 'copy'}}}});
@@ -876,9 +882,9 @@ feature('list.fields', async () => {
 
 feature('list.folders_as_prefixes', async () => {
   const b = await bucket('ls-folders', HNS);
-  eq((await http('POST', `${HOST}/storage/v1/b/${b.name}/folders`, '{"name":"empty/"}', {'Content-Type': 'application/json'})).status, 200);
+  await control.createFolder({parent: control.bucketPath('_', b.name), folderId: 'empty/'});
   eq(await listing(b, {delimiter: '/', includeFoldersAsPrefixes: true}), [[], ['empty/']]);
-}, 'the folder is created with a plain HTTP call, folders need the gRPC control client');
+});
 
 feature('list.context_filter', async () => {
   const b = await filled('ls-ctx', ['b']);
@@ -1437,9 +1443,123 @@ feature('transfer.chunked_download', async () => {
   eq(await tm.downloadFileInChunks(b.file('o'), {destination, chunkSizeBytes: 16 * MB, noReturnData: true, validation: 'crc32c'}), undefined);
 });
 
-for (const id of ['folder.crud', 'folder.rename', 'managed_folder.crud']) {
-  blocked(id, 'grpc: folders are in the separate @google-cloud/storage-control package');
+// ---- folders ----
+
+const {ABORTED, ALREADY_EXISTS, FAILED_PRECONDITION, NOT_FOUND} = grpc.status;
+
+/** The paging streams of google-gax start with a 'data' listener only; toArray() or for await would wait forever. */
+async function paged(stream: Transform) {
+  const items: {name: string}[] = [];
+  await finished(stream.on('data', x => items.push(x)));
+  return items;
 }
+
+feature('folder.crud', async () => {
+  const b = await bucket('folders', HNS);
+  const parent = control.bucketPath('_', b.name);
+  const path = (id: string) => control.folderPath('_', b.name, id);
+  const [f] = await control.createFolder({parent, folderId: 'a/'});
+  eq([f.name, Number(f.metageneration), !!f.createTime], [`projects/_/buckets/${b.name}/folders/a/`, 1, true]);
+  await raises(ALREADY_EXISTS, control.createFolder({parent, folderId: 'a/'}));
+  await assert.rejects(control.createFolder({parent, folderId: 'b/c/'}));
+  await control.createFolder({parent, folderId: 'b/c/', recursive: true});
+  eq((await control.getFolder({name: path('b/c/'), ifMetagenerationMatch: 1}))[0].name, path('b/c/'));
+  await raises(FAILED_PRECONDITION, control.getFolder({name: path('b/c/'), ifMetagenerationMatch: 9}));
+  await raises(ABORTED, control.getFolder({name: path('b/c/'), ifMetagenerationNotMatch: 1}));
+
+  eq(names((await control.listFolders({parent}))[0]), ['a/', 'b/', 'b/c/'].map(path));
+  eq(names((await control.listFolders({parent, prefix: 'b/'}))[0]), ['b/', 'b/c/'].map(path));
+  eq(names((await control.listFolders({parent, delimiter: '/'}))[0]), ['a/', 'b/'].map(path));
+  eq(names(await paged(control.listFoldersStream({parent, lexicographicStart: 'b/', lexicographicEnd: 'b/c/'}))), ['b/'].map(path));
+  eq(names(await Array.fromAsync(control.listFoldersAsync({parent, pageSize: 2}))), ['a/', 'b/', 'b/c/'].map(path));
+  const [page, next] = await control.listFolders({parent, pageSize: 2}, {autoPaginate: false});
+  eq([...names(page), '-', ...names((await control.listFolders(next!, {autoPaginate: false}))[0])], [path('a/'), path('b/'), '-', path('b/c/')]);
+
+  await raises(FAILED_PRECONDITION, control.deleteFolder({name: path('b/')}));
+  await control.deleteFolder({name: path('a/')});
+  await raises(NOT_FOUND, control.getFolder({name: path('a/')}));
+  await put(b, 'b/c/o');
+  const [op] = await control.deleteFolderRecursive({name: path('b/')});
+  await op.promise();
+  eq([(await control.listFolders({parent}))[0], await list(b)], [[], []]);
+});
+
+feature('folder.rename', async () => {
+  const b = await bucket('rename', HNS);
+  const parent = control.bucketPath('_', b.name);
+  const old = control.folderPath('_', b.name, 'old/');
+  await control.createFolder({parent, folderId: 'old/'});
+  await put(b, 'old/x');
+  const [op] = await control.renameFolder({name: old, destinationFolderId: 'new/'});
+  const [f, operation] = await op.promise();
+  eq([f.name, await list(b), await text(b.file('new/x'))], [control.folderPath('_', b.name, 'new/'), ['new/x'], 'data']);
+  eq([operation.sourceFolderId, operation.destinationFolderId], ['old/', 'new/']);
+  await raises(NOT_FOUND, control.getFolder({name: old}));
+
+  // The operation can be looked up again by its name.
+  const again = await control.checkRenameFolderProgress(op.name!);
+  eq([again.done, (again.result as {name: string}).name], [true, f.name]);
+});
+
+feature('managed_folder.crud', async () => {
+  const b = await bucket('managed', {iamConfiguration: {uniformBucketLevelAccess: {enabled: true}}});
+  const parent = control.bucketPath('_', b.name);
+  const path = (id: string) => control.managedFolderPath('_', b.name, id);
+  const name = path('a/');
+  const [f] = await control.createManagedFolder({parent, managedFolderId: 'a/'});
+  eq([f.name, Number(f.metageneration), !!f.createTime], [`projects/_/buckets/${b.name}/managedFolders/a/`, 1, true]);
+  await raises(ALREADY_EXISTS, control.createManagedFolder({parent, managedFolderId: 'a/'}));
+  await control.createManagedFolder({parent, managedFolderId: 'b/'});
+  eq((await control.getManagedFolder({name}))[0].name, name);
+  eq(names((await control.listManagedFolders({parent}))[0]), ['a/', 'b/'].map(path));
+  eq(names(await paged(control.listManagedFoldersStream({parent, prefix: 'b'}))), ['b/'].map(path));
+  eq(names(await Array.fromAsync(control.listManagedFoldersAsync({parent, pageSize: 1}))), ['a/', 'b/'].map(path));
+
+  const [policy] = await control.getIamPolicy({resource: name});
+  const bindings = [{role: 'roles/storage.objectViewer', members: ['allUsers']}];
+  await control.setIamPolicy({resource: name, policy: {...policy, bindings}});
+  eq((await control.getIamPolicy({resource: name}))[0].bindings?.map(({role, members}) => ({role, members})), bindings);
+  eq((await control.testIamPermissions({resource: name, permissions: ['storage.objects.get']}))[0].permissions, ['storage.objects.get']);
+  const policies = {'us-central1-a': {rapidCacheId: 'us-central1-a', ingestOnWrite: 'INGEST_ON_WRITE_ENABLED' as const}};
+  await control.updateManagedFolder({managedFolder: {name, rapidCacheConfig: {policies}}, updateMask: {paths: ['rapid_cache_config']}});
+  eq((await control.getManagedFolder({name}))[0].rapidCacheConfig?.policies, policies);
+
+  await put(b, 'a/x');
+  await raises(FAILED_PRECONDITION, control.deleteManagedFolder({name}));
+  await control.deleteManagedFolder({name, allowNonEmpty: true});
+  await raises(NOT_FOUND, control.getManagedFolder({name}));
+  eq(await list(b), ['a/x']);
+});
+
+feature('folder.storage_layout', async () => {
+  // This control client also has the bucket methods of google.storage.v2.
+  const [b] = await control.createBucket({parent: 'projects/_', bucketId: 'node-layout', bucket: {
+    project: control.projectPath(PROJECT), location: 'EUROPE-WEST1', hierarchicalNamespace: {enabled: true}, iamConfig: {uniformBucketLevelAccess: {enabled: true}},
+  }});
+  const name = control.storageLayoutPath('_', 'node-layout');
+  const [layout] = await control.getStorageLayout({name});
+  eq([layout.name, layout.location, layout.locationType, layout.hierarchicalNamespace?.enabled], [`${b.name}/storageLayout`, 'EUROPE-WEST1', 'region', true]);
+  const [flat] = await control.getStorageLayout({name: control.storageLayoutPath('_', (await bucket('layout-flat')).name)});
+  eq([flat.location, flat.locationType, !!flat.hierarchicalNamespace?.enabled], ['US', 'multi-region', false]);
+  await raises(NOT_FOUND, control.getStorageLayout({name: control.storageLayoutPath('_', 'node-nope')}));
+
+  const parent = control.projectPath(PROJECT);
+  const prefix = {parent, prefix: 'node-layout'};
+  eq(names((await control.listBuckets(prefix))[0]), [b.name, `${b.name}-flat`]);
+  eq((await paged(control.listBucketsStream(prefix))).length, 2);
+  eq((await Array.fromAsync(control.listBucketsAsync(prefix))).length, 2);
+  await control.updateBucket({bucket: {name: b.name, labels: {a: 'b'}, retentionPolicy: {retentionDuration: {seconds: 1}}}, updateMask: {paths: ['labels', 'retention_policy']}});
+  const [{labels, metageneration}] = await control.getBucket({name: b.name});
+  eq([labels, Number(metageneration)], [{a: 'b'}, 2]);
+  eq((await control.lockBucketRetentionPolicy({bucket: b.name, ifMetagenerationMatch: metageneration}))[0].retentionPolicy?.isLocked, true);
+  await control.deleteBucket({name: b.name});
+  await raises(NOT_FOUND, control.getBucket({name: b.name}));
+});
+
+const noObjects = 'no gRPC transport in @google-cloud/storage, and @google-cloud/storage-control has bucket methods only, no ';
+na('append.upload', noObjects + 'bidiWriteObject');
+na('append.takeover', noObjects + 'bidiWriteObject');
+na('read.multi_range', noObjects + 'bidiReadObject');
 
 // ---- client behaviour ----
 
@@ -1476,7 +1596,7 @@ const retrying = (retryOptions: StorageOptions['retryOptions'] = {}) =>
 feature('client.retry', async () => {
   const b = await bucket('retry');
   await put(b, 'retry-me');
-  await fault({method: 'GET', path: '/retry-me', status: 503, times: 2});
+  await fault({method: 'GET', path: 'node-retry/o/retry-me', status: 503, times: 2});
   eq((await retrying().file('retry-me').getMetadata())[0].size, '4');
   await fault({method: 'POST', path: 'name=retry-simple', status: 503, times: 2});
   await retrying().file('retry-simple').save('x', {resumable: false, preconditionOpts: {ifGenerationMatch: 0}});
@@ -1487,17 +1607,17 @@ feature('client.retry', async () => {
   await retrying({idempotencyStrategy: IdempotencyStrategy.RetryAlways}).file('retry-always').save('x', {resumable: false});
   eq(await list(b), ['retry-always', 'retry-me', 'retry-simple']);
   for (const options of [{autoRetry: false}, {idempotencyStrategy: IdempotencyStrategy.RetryNever}, {retryableErrorFn: () => false}]) {
-    await fault({method: 'GET', path: '/retry-me', status: 503});
+    await fault({method: 'GET', path: 'node-retry/o/retry-me', status: 503});
     await raises(503, retrying(options).file('retry-me').getMetadata());
   }
-  await fault({method: 'PUT', path: 'upload_id', status: 503}); // of any session, the id is not known in advance
+  await fault({method: 'PUT', path: 'node-retry/o?', status: 503});
   await retrying({idempotencyStrategy: IdempotencyStrategy.RetryConditional}).file('retry-chunk').save(DATA, {chunkSize: MB, preconditionOpts: {ifGenerationMatch: 0}});
   assert((await read(b.file('retry-chunk'))).equals(DATA));
 });
 
 feature('client.retry_download', async () => {
   const f = await put(await bucket('retry-down'), 'broken', DATA);
-  await fault({method: 'GET', path: '/broken', truncate: MB});
+  await fault({method: 'GET', path: 'node-retry-down/o/broken', truncate: MB});
   await assert.rejects(read(f));
   assert((await read(f)).equals(DATA));
   notAvailable('createReadStream and download never resume: a connection dropped mid-body is reported as an error');
@@ -1529,4 +1649,6 @@ surface('TransferManager', new TransferManager(b));
 surface('CRC32C', new CRC32C(), CRC32C);
 surface('HashStreamValidator', new HashStreamValidator());
 for (const s of Object.keys(IdempotencyStrategy).filter(k => isNaN(Number(k)))) emit('surface', `IdempotencyStrategy.${s}`);
+surface('StorageControlClient', control);
 await run();
+await control.close();

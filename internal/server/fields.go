@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"strings"
 
-	"google-cloud-storage-emulator/internal/discovery"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/discovery"
 )
 
 func appendUvarint(b []byte, v uint64) []byte { return binary.AppendUvarint(b, v) }

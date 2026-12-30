@@ -1,9 +1,10 @@
 <?php
-// google/cloud-storage (PHP) against the emulator.
+// google/cloud-storage and google/cloud-storage-control (PHP) against the emulator.
 
 require 'vendor/autoload.php';
 require 'harness.php';
 
+use Google\ApiCore\InsecureCredentialsWrapper;
 use Google\Auth\HttpHandler\HttpHandlerFactory;
 use Google\Cloud\Core\AnonymousCredentials;
 use Google\Cloud\Core\Exception as Gx;
@@ -11,6 +12,13 @@ use Google\Cloud\Core\Iam\{Iam, PolicyBuilder};
 use Google\Cloud\Core\Upload\{MultipartUploader, ResumableUploader, SignedUrlUploader, StreamableUploader};
 use Google\Cloud\Storage\{Acl, Bucket, BucketIterator, CreatedHmacKey, HashValidatingStream, HmacKey, Lifecycle, Notification,
     ObjectIterator, ObjectPageIterator, SigningHelper, StorageClient, StorageObject, StreamWrapper};
+use Google\Cloud\Iam\V1\{Binding, GetIamPolicyRequest, SetIamPolicyRequest, TestIamPermissionsRequest};
+use Google\Cloud\Storage\Control\V2 as Control;
+use Google\Cloud\Storage\Control\V2\Client\StorageControlClient;
+use Google\Cloud\Storage\Control\V2\ManagedFolder\RapidCacheConfig;
+use Google\Protobuf\FieldMask;
+use Google\Rpc\Code;
+use Grpc\ChannelCredentials;
 use GuzzleHttp\Promise\Utils as Promises;
 use GuzzleHttp\Psr7\{BufferStream, PumpStream, Uri, Utils};
 use Psr\Http\Message\{RequestInterface, ResponseInterface};
@@ -26,6 +34,16 @@ define('DATA', str_repeat(implode('', array_map('chr', range(0, 255))), 3 * MB /
 function client(array $config = []): StorageClient
 {
     return new StorageClient($config + ['projectId' => PROJECT, 'apiEndpoint' => HOST, 'credentialsFetcher' => new AnonymousCredentials()]);
+}
+
+function control(): StorageControlClient
+{
+    static $control = new StorageControlClient([
+        'apiEndpoint' => preg_replace('|^http://|', '', HOST),
+        'credentials' => new InsecureCredentialsWrapper(),
+        'transportConfig' => ['grpc' => ['stubOpts' => ['credentials' => ChannelCredentials::createInsecure()]]],
+    ]);
+    return $control;
 }
 
 $client = client();
@@ -755,6 +773,8 @@ feature('object.contexts', function () {
     $got = fresh($o)['contexts']['custom'];
     eq([$got['dept']['value'], $got['tier']['value']], ['hr', '1']);
     ok($got['dept']['createTime'] && $got['dept']['updateTime'], 'times');
+    $full = control()->viewObjectFullContext(Control\ViewObjectFullContextRequest::build(StorageControlClient::objectName('_', 'php-obj-ctx', 'o'), 'dept'));
+    eq([$full->getType(), $full->getKey(), $full->getValue(), $full->hasCreateTime()], [Control\ObjectFullContext\Type::CUSTOM, 'dept', 'hr', true]);
     $o->update(['contexts' => ['custom' => ['dept' => ['value' => 'it'], 'tier' => null]]]);
     eq(array_map(fn($c) => $c['value'], fresh($o)['contexts']['custom']), ['dept' => 'it']);
     $o->update(['contexts' => null]);
@@ -858,10 +878,10 @@ feature('list.fields', function () {
 
 feature('list.folders_as_prefixes', function () {
     $b = hns('ls-folders');
-    eq(http('POST', HOST . '/storage/v1/b/php-ls-folders/folders', '{"name":"empty/"}', ['Content-Type' => 'application/json'])->getStatusCode(), 200);
+    control()->createFolder(new Control\CreateFolderRequest(['parent' => StorageControlClient::bucketName('_', 'php-ls-folders'), 'folder_id' => 'empty/']));
     $it = $b->objects(['delimiter' => '/', 'includeFoldersAsPrefixes' => true]);
     eq([names($it), $it->prefixes()], [[], ['empty/']]);
-}, 'the folder is created with a plain HTTP call, folders need the gRPC control client');
+});
 
 feature('list.context_filter', function () {
     $b = filled('ls-ctx', 'b');
@@ -1351,10 +1371,116 @@ feature('transfer.chunked_download', function () {
     eq(implode('', $parts), DATA);
 }, 'no helper; Range headers with downloadAsStreamAsync()');
 
-const CONTROL = 'grpc: only in google/cloud-storage-control, which requires ext-grpc; its REST transport calls /v2/projects/_/buckets/..., not the JSON API';
-blocked('folder.crud', CONTROL);
-blocked('folder.rename', CONTROL);
-blocked('managed_folder.crud', CONTROL);
+// ---- folders ----
+
+function resourceNames(iterable $it): array
+{
+    return array_map(fn($x) => $x->getName(), iterator_to_array($it, false));
+}
+
+feature('folder.crud', function () {
+    $b = hns('folders');
+    $c = control();
+    $parent = StorageControlClient::bucketName('_', 'php-folders');
+    $path = fn($id) => StorageControlClient::folderName('_', 'php-folders', $id);
+    $create = fn($id, $recursive = false) => $c->createFolder(new Control\CreateFolderRequest(['parent' => $parent, 'folder_id' => $id, 'recursive' => $recursive]));
+    $get = fn($id, $conditions = []) => $c->getFolder(new Control\GetFolderRequest(['name' => $path($id)] + $conditions));
+    $list = fn($options = []) => $c->listFolders(new Control\ListFoldersRequest(['parent' => $parent] + $options));
+    $f = $create('a/');
+    eq([$f->getName(), (int) $f->getMetageneration(), $f->hasCreateTime()], ['projects/_/buckets/php-folders/folders/a/', 1, true]);
+    raises(Code::ALREADY_EXISTS, fn() => $create('a/'));
+    throws(Google\ApiCore\ApiException::class, fn() => $create('b/c/'));
+    $create('b/c/', true);
+    eq($get('b/c/', ['if_metageneration_match' => 1])->getName(), $path('b/c/'));
+    raises(Code::FAILED_PRECONDITION, fn() => $get('b/c/', ['if_metageneration_match' => 9]));
+    raises(Code::ABORTED, fn() => $get('b/c/', ['if_metageneration_not_match' => 1]));
+
+    eq(resourceNames($list()), array_map($path, ['a/', 'b/', 'b/c/']));
+    eq(resourceNames($list(['prefix' => 'b/'])), array_map($path, ['b/', 'b/c/']));
+    eq(resourceNames($list(['delimiter' => '/'])), array_map($path, ['a/', 'b/']));
+    eq(resourceNames($list(['lexicographic_start' => 'b/', 'lexicographic_end' => 'b/c/'])), [$path('b/')]);
+    $page = $list(['page_size' => 2])->getPage();
+    eq([resourceNames($page), resourceNames($page->getNextPage())], [array_map($path, ['a/', 'b/']), [$path('b/c/')]]);
+    eq(resourceNames($list(['page_size' => 1])->iterateAllElements()), array_map($path, ['a/', 'b/', 'b/c/']));
+
+    raises(Code::FAILED_PRECONDITION, fn() => $c->deleteFolder(Control\DeleteFolderRequest::build($path('b/'))));
+    $c->deleteFolder(Control\DeleteFolderRequest::build($path('a/')));
+    raises(Code::NOT_FOUND, fn() => $get('a/'));
+    put($b, 'b/c/o');
+    $op = $c->deleteFolderRecursive(Control\DeleteFolderRecursiveRequest::build($path('b/')));
+    $op->pollUntilComplete();
+    eq([$op->operationSucceeded(), resourceNames($list()), names($b->objects())], [true, [], []]);
+});
+
+feature('folder.rename', function () {
+    $b = hns('rename');
+    $c = control();
+    $path = fn($id) => StorageControlClient::folderName('_', 'php-rename', $id);
+    $c->createFolder(Control\CreateFolderRequest::build(StorageControlClient::bucketName('_', 'php-rename'), new Control\Folder(), 'old/'));
+    put($b, 'old/x');
+    $op = $c->renameFolder(Control\RenameFolderRequest::build($path('old/'), 'new/'));
+    $op->pollUntilComplete();
+    eq([$op->operationSucceeded(), $op->getResult()?->getName()], [true, $path('new/')]);
+    eq([$op->getMetadata()->getSourceFolderId(), $op->getMetadata()->getDestinationFolderId()], ['old/', 'new/']);
+    eq([names($b->objects()), $b->object('new/x')->downloadAsString()], [['new/x'], 'data']);
+    raises(Code::NOT_FOUND, fn() => $c->getFolder(Control\GetFolderRequest::build($path('old/'))));
+
+    // The operation can be looked up again by its name.
+    $again = $c->resumeOperation($op->getName(), 'RenameFolder');
+    $again->reload();
+    eq([$again->isDone(), $again->getResult()?->getName()], [true, $path('new/')]);
+});
+
+feature('managed_folder.crud', function () {
+    $b = bucket('managed', ['iamConfiguration' => ['uniformBucketLevelAccess' => ['enabled' => true]]]);
+    $c = control();
+    $parent = StorageControlClient::bucketName('_', 'php-managed');
+    $path = fn($id) => StorageControlClient::managedFolderName('_', 'php-managed', $id);
+    $name = $path('a/');
+    $create = fn($id) => $c->createManagedFolder(Control\CreateManagedFolderRequest::build($parent, new Control\ManagedFolder(), $id));
+    $get = fn() => $c->getManagedFolder(Control\GetManagedFolderRequest::build($name));
+    $list = fn($options = []) => $c->listManagedFolders(new Control\ListManagedFoldersRequest(['parent' => $parent] + $options));
+    $f = $create('a/');
+    eq([$f->getName(), (int) $f->getMetageneration(), $f->hasCreateTime()], ['projects/_/buckets/php-managed/managedFolders/a/', 1, true]);
+    raises(Code::ALREADY_EXISTS, fn() => $create('a/'));
+    $create('b/');
+    eq([$get()->getName(), StorageControlClient::parseName($name, 'managedFolder')], [$name, ['project' => '_', 'bucket' => 'php-managed', 'managed_folder' => 'a/']]);
+    eq(resourceNames($list(['page_size' => 1])), [$path('a/'), $path('b/')]);
+    eq(resourceNames($list(['prefix' => 'b'])), [$path('b/')]);
+
+    $policy = $c->getIamPolicy(new GetIamPolicyRequest(['resource' => $name]));
+    $policy->setBindings([new Binding(['role' => 'roles/storage.objectViewer', 'members' => ['allUsers']])]);
+    $c->setIamPolicy(new SetIamPolicyRequest(['resource' => $name, 'policy' => $policy]));
+    $bindings = $c->getIamPolicy(new GetIamPolicyRequest(['resource' => $name]))->getBindings();
+    eq([count($bindings), $bindings[0]->getRole(), [...$bindings[0]->getMembers()]], [1, 'roles/storage.objectViewer', ['allUsers']]);
+    eq([...$c->testIamPermissions(new TestIamPermissionsRequest(['resource' => $name, 'permissions' => ['storage.objects.get']]))->getPermissions()], ['storage.objects.get']);
+    $cache = new RapidCacheConfig\RapidCachePolicy(['rapid_cache_id' => 'us-central1-a', 'ingest_on_write' => RapidCacheConfig\RapidCachePolicy\IngestOnWrite::INGEST_ON_WRITE_ENABLED]);
+    $change = new Control\ManagedFolder(['name' => $name, 'rapid_cache_config' => new RapidCacheConfig(['policies' => ['us-central1-a' => $cache]])]);
+    $c->updateManagedFolder(Control\UpdateManagedFolderRequest::build($change, new FieldMask(['paths' => ['rapid_cache_config']])));
+    eq($get()->getRapidCacheConfig()?->serializeToJsonString(), $change->getRapidCacheConfig()->serializeToJsonString());
+
+    put($b, 'a/x');
+    raises(Code::FAILED_PRECONDITION, fn() => $c->deleteManagedFolder(Control\DeleteManagedFolderRequest::build($name)));
+    $c->deleteManagedFolder(new Control\DeleteManagedFolderRequest(['name' => $name, 'allow_non_empty' => true]));
+    raises(Code::NOT_FOUND, $get);
+    eq(names($b->objects()), ['a/x']);
+});
+
+feature('folder.storage_layout', function () {
+    $get = fn($bucket) => control()->getStorageLayout(Control\GetStorageLayoutRequest::build(StorageControlClient::storageLayoutName('_', $bucket)));
+    bucket('layout', ['location' => 'EUROPE-WEST1', 'hierarchicalNamespace' => ['enabled' => true], 'iamConfiguration' => ['uniformBucketLevelAccess' => ['enabled' => true]]]);
+    $l = $get('php-layout');
+    eq([$l->getName(), $l->getLocation(), $l->getLocationType(), $l->getHierarchicalNamespace()?->getEnabled()], ['projects/_/buckets/php-layout/storageLayout', 'EUROPE-WEST1', 'region', true]);
+    bucket('layout-flat');
+    $l = control()->getStorageLayoutAsync(Control\GetStorageLayoutRequest::build(StorageControlClient::storageLayoutName('_', 'php-layout-flat')))->wait();
+    eq([$l->getLocation(), $l->getLocationType(), $l->getHierarchicalNamespace()?->getEnabled() ?? false], ['US', 'multi-region', false]);
+    raises(Code::NOT_FOUND, fn() => $get('php-nope'));
+});
+
+const NO_OBJECTS = 'no gRPC transport in google/cloud-storage, and google/cloud-storage-control has no object methods';
+na('append.upload', NO_OBJECTS);
+na('append.takeover', NO_OBJECTS);
+na('read.multi_range', NO_OBJECTS);
 
 // ---- client behaviour ----
 
@@ -1383,7 +1509,7 @@ feature('client.retry', function () {
     $seen = [];
     $fast = ['restCalcDelayFunction' => fn($attempt) => 1000 * $attempt];
     $c = client($fast + ['restRetryListener' => function ($e, $attempt) use (&$seen) { $seen[] = [$e->getCode(), $attempt]; }]);
-    fault(['method' => 'GET', 'path' => '/retry-me', 'status' => 503, 'times' => 2]);
+    fault(['method' => 'GET', 'path' => 'php-retry/o/retry-me', 'status' => 503, 'times' => 2]);
     eq([$c->bucket('php-retry')->object('retry-me')->info()['size'], $seen], ['4', [[503, 1], [503, 2]]]);
     fault(['method' => 'POST', 'path' => 'php-retry/o?', 'status' => 503, 'times' => 2]);
     eq(put($b, 'o', 'x', ['ifGenerationMatch' => 0])->downloadAsString(), 'x'); // with the default delays
@@ -1394,7 +1520,7 @@ feature('client.retry', function () {
     raises(503, fn() => $acl(StorageClient::RETRY_IDEMPOTENT));
     fault($fail);
     eq($acl(StorageClient::RETRY_ALWAYS)['role'], 'READER');
-    $fail = ['method' => 'GET', 'path' => '/retry-me', 'status' => 503, 'times' => 1];
+    $fail = ['method' => 'GET', 'path' => 'php-retry/o/retry-me', 'status' => 503, 'times' => 1];
     fault($fail);
     raises(503, fn() => client(['retryStrategy' => StorageClient::RETRY_NEVER])->bucket('php-retry')->object('retry-me')->info());
     fault($fail);
@@ -1404,7 +1530,7 @@ feature('client.retry', function () {
 feature('client.retry_download', function () {
     $b = bucket('retry-down');
     put($b, 'broken', DATA);
-    fault(['method' => 'GET', 'path' => '/broken', 'truncate' => MB]);
+    fault(['method' => 'GET', 'path' => 'php-retry-down/o/broken', 'truncate' => MB]);
     eq($b->object('broken')->downloadAsString(), DATA);
 });
 
@@ -1418,5 +1544,6 @@ feature('client.concurrency', function () {
 emit('sdk', ['name' => 'google/cloud-storage', 'version' => StorageClient::VERSION]);
 surface(StorageClient::class, Bucket::class, BucketIterator::class, StorageObject::class, Acl::class, Lifecycle::class, Notification::class, HmacKey::class,
     CreatedHmacKey::class, StreamWrapper::class, SigningHelper::class, ObjectIterator::class, ObjectPageIterator::class, Iam::class, PolicyBuilder::class,
-    MultipartUploader::class, ResumableUploader::class, StreamableUploader::class, SignedUrlUploader::class);
+    MultipartUploader::class, ResumableUploader::class, StreamableUploader::class, SignedUrlUploader::class, StorageControlClient::class);
 run();
+control()->close();

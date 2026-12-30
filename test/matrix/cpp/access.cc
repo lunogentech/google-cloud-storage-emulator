@@ -109,7 +109,7 @@ FEATURE("acl.entities") {
     if (a.entity().rfind("project-owners-", 0) != 0) continue;
     CHECK(a.has_project_team());
     eq(a.project_team().team, gcs::TEAM_OWNERS());
-    eq(a.project_team_as_optional()->project_number, number);
+    eq(a.project_team_as_optional().value().project_number, number);
   }
 }
 
@@ -181,7 +181,10 @@ FEATURE("iam.conditions") {
   p.bindings() = {changed};
   ok(client().SetNativeBucketIamPolicy(b, p).status());
   CHECK(!find(policy(b), "roles/storage.objectAdmin").has_condition());
-  CHECK(gcs::NativeIamPolicy::CreateFromJson(p.ToJson()).value() == p);
+  auto const parsed = gcs::NativeIamPolicy::CreateFromJson(p.ToJson()).value();
+  CHECK(parsed.bindings() == p.bindings());
+  eq(parsed.ToJson(), p.ToJson());  // operator== also compares "kind", which only policies read from JSON have
+  CHECK(parsed == gcs::NativeIamPolicy::CreateFromJson(p.ToJson()).value());
 }
 
 FEATURE("iam.test_permissions") {

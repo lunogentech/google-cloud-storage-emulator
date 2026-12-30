@@ -1,264 +1,222 @@
-//! What `client::StorageControl` and `Storage::open_object` offer: gRPC (tonic) without an HTTP alternative.
-//! The requests are complete, which shows that the SDK has the option in question, but only their failure
-//! is checked, see `Suite::grpc`. Also the features the SDK does not have at all.
-use crate::data::HOST;
-use crate::harness::{R, Suite, unreachable};
-use google_cloud_auth::credentials::anonymous;
-use google_cloud_gax::paginator::{ItemPaginator, Paginator};
-use google_cloud_gax::retry_policy::NeverRetry;
-use google_cloud_iam_v1::model::{Binding, GetPolicyOptions, Policy};
-use google_cloud_storage::Error;
-use google_cloud_storage::builder_ext::RewriteObjectExt;
-use google_cloud_storage::client::{Storage, StorageControl};
-use google_cloud_storage::model::bucket::encryption::CustomerSuppliedEncryptionEnforcementConfig;
-use google_cloud_storage::model::bucket::iam_config::UniformBucketLevelAccess;
-use google_cloud_storage::model::bucket::ip_filter::{PublicNetworkSource, VpcNetworkSource};
-use google_cloud_storage::model::bucket::lifecycle::{Rule, rule};
-use google_cloud_storage::model::bucket::*;
-use google_cloud_storage::model::compose_object_request::SourceObject;
-use google_cloud_storage::model::{Bucket, BucketAccessControl, Folder, ManagedFolder, Object, ObjectAccessControl, ObjectContexts};
-use google_cloud_storage::model::{ObjectCustomContextPayload, object};
+//! Folders and storage layout, the streams of `client::Storage` that are gRPC, and what the SDK does not have.
+use crate::buckets::{hierarchical, uniform};
+use crate::common::*;
+use crate::harness::{R, Suite, code};
+use google_cloud_gax::error::rpc::Code;
+use google_cloud_iam_v1::model::Binding;
+use google_cloud_lro::Poller;
+use google_cloud_storage::error::ReadError;
+use google_cloud_storage::model::bucket::CustomPlacementConfig;
+use google_cloud_storage::model::managed_folder::RapidCacheConfig;
+use google_cloud_storage::model::managed_folder::rapid_cache_config::{RapidCachePolicy, rapid_cache_policy::IngestOnWrite};
+use google_cloud_storage::model::{Bucket, ManagedFolder, RenameFolderMetadata};
 use google_cloud_storage::model_ext::{KeyAes256, ReadRange};
-use google_cloud_type::model::{Date, Expr};
-use google_cloud_wkt::{Duration, FieldMask, Timestamp};
+use std::error::Error as _;
+use std::time::Duration;
 
-const B: &str = "projects/_/buckets/rust-grpc";
-const KMS: &str = "projects/p/locations/us/keyRings/r/cryptoKeys/k";
-
-fn mask(path: &str) -> FieldMask {
-    FieldMask::default().set_paths([path])
-}
-
-fn object() -> Object {
-    Object::new().set_bucket(B).set_name("o")
-}
-
-pub async fn register(s: &mut Suite) -> R {
-    let c = StorageControl::builder()
-        .with_endpoint(HOST.as_str())
-        .with_credentials(anonymous::Builder::new().build())
-        .with_retry_policy(NeverRetry)
-        .build()
-        .await?;
-    buckets(s, &c);
-    configuration(s, &c);
-    objects(s, &c);
-    listing(s, &c);
-    access(s, &c);
-    folders(s, &c);
-    descriptors(s).await?;
+pub fn register(s: &mut Suite) {
+    folders(s);
+    descriptors(s);
+    appendable(s);
     missing(s);
-    Ok(())
 }
 
-fn buckets(s: &mut Suite, c: &StorageControl) {
-    let create = |b: Bucket| c.create_bucket().set_parent("projects/_").set_bucket_id("rust-grpc").set_bucket(b.set_project("projects/rust-project"));
-    const CREATE: &str = "StorageControl::create_bucket (google.storage.v2.Storage/CreateBucket)";
-    s.grpc("bucket.create", CREATE, create(Bucket::new()).send());
-    s.grpc("bucket.create_options", CREATE, create(Bucket::new().set_location("EU").set_storage_class("NEARLINE").set_labels([("a", "b")])).send());
-    s.grpc("bucket.create_duplicate", CREATE, create(Bucket::new()).send());
-    let predefined = create(Bucket::new()).set_predefined_acl("publicRead").set_predefined_default_object_acl("authenticatedRead");
-    s.grpc("bucket.create_predefined_acl", CREATE, predefined.send());
-    s.grpc("config.object_retention", CREATE, create(Bucket::new()).set_enable_object_retention(true).send());
-    let placement = Bucket::new().set_location("US").set_custom_placement_config(CustomPlacementConfig::new().set_data_locations(["US-EAST1", "US-WEST1"]));
-    s.grpc("config.custom_placement", CREATE, create(placement).send());
-    let hns = Bucket::new().set_hierarchical_namespace(HierarchicalNamespace::new().set_enabled(true)).set_iam_config(uniform());
-    s.grpc("config.hierarchical_namespace", CREATE, create(hns).send());
-
-    const GET: &str = "StorageControl::get_bucket (google.storage.v2.Storage/GetBucket)";
-    s.grpc("bucket.get", GET, c.get_bucket().set_name(B).set_read_mask(mask("*")).send());
-    s.grpc("bucket.missing", GET, c.get_bucket().set_name(B).send());
-
-    const LIST: &str = "StorageControl::list_buckets (google.storage.v2.Storage/ListBuckets)";
-    let list = c.list_buckets().set_parent("projects/rust-project").set_prefix("rust-");
-    s.grpc("bucket.list", LIST, list.clone().send());
-    s.grpc("bucket.list_paged", LIST, async move { list.set_page_size(1).by_page().next().await.transpose() });
-
-    let stale = c.update_bucket().set_bucket(Bucket::new().set_name(B).set_labels([("a", "b")])).set_update_mask(mask("labels")).set_if_metageneration_match(99);
-    s.grpc("bucket.precondition", "StorageControl::update_bucket and delete_bucket (google.storage.v2.Storage/UpdateBucket, DeleteBucket)", stale.send());
-    s.grpc("bucket.delete", "StorageControl::delete_bucket (google.storage.v2.Storage/DeleteBucket)", c.delete_bucket().set_name(B).send());
-    let lock = c.lock_bucket_retention_policy().set_bucket(B).set_if_metageneration_match(1);
-    s.grpc("config.retention_lock", "StorageControl::lock_bucket_retention_policy (google.storage.v2.Storage/LockBucketRetentionPolicy)", lock.send());
-}
-
-fn uniform() -> IamConfig {
-    IamConfig::new().set_uniform_bucket_level_access(UniformBucketLevelAccess::new().set_enabled(true))
-}
-
-fn configuration(s: &mut Suite, c: &StorageControl) {
-    let date = Date::new().set_year(2024).set_month(1).set_day(2);
-    let condition = rule::Condition::new()
-        .set_age_days(3).set_created_before(date.clone()).set_custom_time_before(date.clone()).set_noncurrent_time_before(date)
-        .set_is_live(false).set_num_newer_versions(2).set_days_since_custom_time(4).set_days_since_noncurrent_time(5)
-        .set_matches_prefix(["p/"]).set_matches_suffix([".s"]).set_matches_storage_class(["NEARLINE"]);
-    let action = |kind: &str| Rule::new().set_action(rule::Action::new().set_type(kind).set_storage_class("COLDLINE")).set_condition(condition.clone());
-    let days = |n: i64| Duration::clamp(n * 86400, 0);
-    let reader = || ObjectAccessControl::new().set_entity("user-a@b.c").set_role("READER");
-    let entities = ["user-a@b.c", "group-g@b.c", "domain-b.c", "project-viewers-1", "allUsers", "allAuthenticatedUsers"];
-    let acl = |entities: &[&str]| entities.iter().map(|e| BucketAccessControl::new().set_entity(*e).set_role("READER")).collect::<Vec<_>>();
-    let ranges = IpFilter::new().set_mode("Disabled")
-        .set_public_network_source(PublicNetworkSource::new().set_allowed_ip_cidr_ranges(["203.0.113.5/32"]))
-        .set_vpc_network_sources([VpcNetworkSource::new().set_network("projects/p/global/networks/n").set_allowed_ip_cidr_ranges(["10.0.0.0/8"])]);
-    let restricted = CustomerSuppliedEncryptionEnforcementConfig::new().set_restriction_mode("FullyRestricted");
-    let b = Bucket::new;
-    let updates = [
-        ("bucket.update_labels", "labels", b().set_labels([("new", "2")])),
-        ("config.versioning", "versioning", b().set_versioning(Versioning::new().set_enabled(true))),
-        ("config.lifecycle", "lifecycle", b().set_lifecycle(Lifecycle::new().set_rule(["Delete", "SetStorageClass", "AbortIncompleteMultipartUpload"].map(action)))),
-        ("config.cors", "cors", b().set_cors([Cors::new().set_origin(["https://a.test"]).set_method(["GET"]).set_response_header(["X-A"]).set_max_age_seconds(60)])),
-        ("config.website", "website", b().set_website(Website::new().set_main_page_suffix("index.html").set_not_found_page("404.html"))),
-        ("config.logging", "logging", b().set_logging(Logging::new().set_log_bucket("projects/_/buckets/rust-logs").set_log_object_prefix("pre"))),
-        ("config.default_storage_class", "storage_class", b().set_storage_class("COLDLINE")),
-        ("config.default_event_hold", "default_event_based_hold", b().set_default_event_based_hold(true)),
-        ("config.default_kms", "encryption", b().set_encryption(Encryption::new().set_default_kms_key(KMS))),
-        ("config.encryption_enforcement", "encryption", b().set_encryption(Encryption::new().set_customer_supplied_encryption_enforcement_config(restricted))),
-        ("config.retention_policy", "retention_policy", b().set_retention_policy(RetentionPolicy::new().set_retention_duration(days(1)))),
-        ("config.uniform_access", "iam_config", b().set_iam_config(uniform())),
-        ("config.public_access_prevention", "iam_config", b().set_iam_config(IamConfig::new().set_public_access_prevention("enforced"))),
-        ("config.autoclass", "autoclass", b().set_autoclass(Autoclass::new().set_enabled(true).set_terminal_storage_class("ARCHIVE"))),
-        ("config.rpo", "rpo", b().set_rpo("ASYNC_TURBO")),
-        ("config.soft_delete_policy", "soft_delete_policy", b().set_soft_delete_policy(SoftDeletePolicy::new().set_retention_duration(days(10)))),
-        ("config.ip_filter", "ip_filter", b().set_ip_filter(ranges)),
-        ("acl.bucket", "acl", b().set_acl(acl(&entities[..1]))),
-        ("acl.entities", "acl", b().set_acl(acl(&entities))),
-        ("acl.default_object", "default_object_acl", b().set_default_object_acl([reader()])),
-    ];
-    for (name, field, bucket) in updates {
-        let update = c.update_bucket().set_bucket(bucket.set_name(B)).set_update_mask(mask(field));
-        s.grpc(name, "StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket)", update.send());
-    }
-}
-
-fn objects(s: &mut Suite, c: &StorageControl) {
-    const GET: &str = "StorageControl::get_object (google.storage.v2.Storage/GetObject)";
-    s.grpc("object.get", GET, c.get_object().set_bucket(B).set_object("o").set_read_mask(mask("*")).send());
-    s.grpc("object.exists", GET, c.get_object().set_bucket(B).set_object("o").send());
-
-    const UPDATE: &str = "StorageControl::update_object (google.storage.v2.Storage/UpdateObject)";
-    let update = |field: &str, o: Object| c.update_object().set_object(o).set_update_mask(mask(field));
-    let contexts = ObjectContexts::new().set_custom([("dept", ObjectCustomContextPayload::new().set_value("hr"))]);
-    let locked = object::Retention::new().set_mode(object::retention::Mode::Locked).set_retain_until_time(Timestamp::clamp(4_000_000_000, 0));
-    s.grpc("object.update", UPDATE, update("content_type", object().set_content_type("x/y")).send());
-    s.grpc("object.metadata_remove", UPDATE, update("metadata.k", object()).send());
-    s.grpc("object.precondition", UPDATE, update("content_type", object()).set_if_metageneration_match(9).send());
-    s.grpc("object.custom_time", UPDATE, update("custom_time", object().set_custom_time(Timestamp::clamp(1, 0))).send());
-    s.grpc("object.contexts", UPDATE, update("contexts", object().set_contexts(contexts)).send());
-    s.grpc("hold.temporary", UPDATE, update("temporary_hold", object().set_temporary_hold(true)).send());
-    s.grpc("hold.event_based", UPDATE, update("event_based_hold", object().set_event_based_hold(true)).send());
-    s.grpc("retention.object", UPDATE, update("retention", object().set_retention(locked)).set_override_unlocked_retention(true).send());
-    let reader = ObjectAccessControl::new().set_entity("allUsers").set_role("READER");
-    s.grpc("acl.object", UPDATE, update("acl", object().set_acl([reader])).set_predefined_acl("private").send());
-
-    const DELETE: &str = "StorageControl::delete_object (google.storage.v2.Storage/DeleteObject)";
-    let delete = || c.delete_object().set_bucket(B).set_object("o");
-    s.grpc("object.delete", DELETE, delete().send());
-    s.grpc("object.delete_precondition", DELETE, delete().set_if_generation_match(1).send());
-    s.grpc("version.lifecycle", "StorageControl::delete_object, get_object, list_objects (google.storage.v2.Storage/DeleteObject, GetObject, ListObjects)", delete().set_generation(1).send());
-    let restore = c.restore_object().set_bucket(B).set_object("o").set_generation(1).set_copy_source_acl(true);
-    s.grpc("soft.restore", "StorageControl::restore_object, get_object (google.storage.v2.Storage/RestoreObject, GetObject)", restore.send());
-
-    const REWRITE: &str = "StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject)";
-    let rewrite = || c.rewrite_object().set_source_bucket(B).set_source_object("o").set_destination_bucket(B).set_destination_name("c");
-    s.grpc("copy.same_bucket", REWRITE, rewrite().rewrite_until_done());
-    s.grpc("copy.cross_bucket", REWRITE, rewrite().set_destination_bucket("projects/_/buckets/rust-other").rewrite_until_done());
-    s.grpc("copy.override_metadata", REWRITE, rewrite().set_destination(Object::new().set_content_type("c/d")).send());
-    s.grpc("copy.precondition", REWRITE, rewrite().set_if_generation_match(0).send());
-    s.grpc("copy.generation", REWRITE, rewrite().set_source_generation(1).send());
-    s.grpc("object.storage_class", REWRITE, rewrite().set_destination(Object::new().set_storage_class("NEARLINE")).send());
-    s.grpc("rewrite.multi_call", REWRITE, rewrite().set_max_bytes_rewritten_per_call(1 << 20).rewrite_until_done());
-    let key = KeyAes256::new(&[b'k'; 32]).unwrap();
-    s.grpc("csek.rotate", REWRITE, rewrite().set_copy_source_encryption_algorithm("AES256").set_common_object_request_params(key.clone()).send());
-
-    const COMPOSE: &str = "StorageControl::compose_object (google.storage.v2.Storage/ComposeObject)";
-    let compose = || c.compose_object().set_destination(object()).set_source_objects([SourceObject::new().set_name("a").set_generation(1)]);
-    s.grpc("compose.basic", COMPOSE, compose().send());
-    s.grpc("compose.precondition", COMPOSE, compose().set_if_generation_match(0).send());
-    s.grpc("compose.delete_sources", COMPOSE, compose().set_delete_source_objects(true).send());
-    s.grpc("csek.compose_copy", "StorageControl::compose_object, rewrite_object (google.storage.v2.Storage/ComposeObject, RewriteObject)", compose().set_common_object_request_params(key).send());
-    let mv = c.move_object().set_bucket(B).set_source_object("o").set_destination_object("m");
-    s.grpc("move.object", "StorageControl::move_object (google.storage.v2.Storage/MoveObject)", mv.send());
-}
-
-fn listing(s: &mut Suite, c: &StorageControl) {
-    let list = || c.list_objects().set_parent(B);
-    let requests = [
-        ("list.all", list()),
-        ("list.prefix", list().set_prefix("a/")),
-        ("list.delimiter", list().set_delimiter("/")),
-        ("list.trailing_delimiter", list().set_delimiter("/").set_include_trailing_delimiter(true)),
-        ("list.paged", list().set_page_size(2).set_page_token("t")),
-        ("list.offsets", list().set_lexicographic_start("b").set_lexicographic_end("d")),
-        ("list.glob", list().set_match_glob("**/*.txt")),
-        ("list.versions", list().set_versions(true)),
-        ("list.soft_deleted", list().set_soft_deleted(true)),
-        ("list.fields", list().set_read_mask(mask("name"))),
-        ("list.folders_as_prefixes", list().set_delimiter("/").set_include_folders_as_prefixes(true)),
-        ("list.context_filter", list().set_filter("contexts.\"k\"=\"v\"")),
-    ];
-    for (name, request) in requests {
-        s.grpc(name, "StorageControl::list_objects (google.storage.v2.Storage/ListObjects)", async move { request.by_item().next().await.transpose() });
-    }
-}
-
-fn access(s: &mut Suite, c: &StorageControl) {
-    let binding = Binding::new().set_role("roles/storage.objectViewer").set_members(["allUsers"]);
-    let conditional = binding.clone().set_condition(Expr::new().set_title("t").set_expression("resource.name.startsWith(\"x\")"));
-    let set = |p: Policy| c.set_iam_policy().set_resource(B).set_policy(p);
-    const IAM: &str = "StorageControl::get_iam_policy, set_iam_policy (google.storage.control.v2.StorageControl/GetIamPolicy, SetIamPolicy)";
-    s.grpc("iam.get_set", IAM, c.get_iam_policy().set_resource(B).set_options(GetPolicyOptions::new().set_requested_policy_version(3)).send());
-    s.grpc("iam.etag_conflict", IAM, set(Policy::new().set_bindings([binding]).set_etag("stale")).send());
-    s.grpc("iam.conditions", IAM, set(Policy::new().set_version(3).set_bindings([conditional])).send());
-    let test = c.test_iam_permissions().set_resource(B).set_permissions(["storage.objects.get"]);
-    s.grpc("iam.test_permissions", "StorageControl::test_iam_permissions (google.storage.control.v2.StorageControl/TestIamPermissions)", test.send());
-}
-
-fn folders(s: &mut Suite, c: &StorageControl) {
-    let all = c.clone();
-    // One feature, several calls: all of them have to fail in the transport.
-    s.grpc("folder.crud", "StorageControl::create_folder, get_folder, list_folders, delete_folder, delete_folder_recursive, get_storage_layout (google.storage.control.v2.StorageControl/CreateFolder, GetFolder, ListFolders, DeleteFolder, DeleteFolderRecursive, GetStorageLayout)", async move {
-        reached(all.get_folder().set_name(format!("{B}/folders/f/")).send().await)?;
-        reached(all.list_folders().set_parent(B).by_item().next().await.transpose())?;
-        reached(all.get_storage_layout().set_name(format!("{B}/storageLayout")).send().await)?;
-        reached(all.delete_folder_recursive().set_name(format!("{B}/folders/f/")).send().await)?;
-        reached(all.delete_folder().set_name(format!("{B}/folders/f/")).send().await)?;
-        all.create_folder().set_parent(B).set_folder_id("f/").set_folder(Folder::new()).set_recursive(true).send().await.map(drop)
+fn folders(s: &mut Suite) {
+    s.feature("folder.crud", "", async {
+        let b = bucket("folders", hierarchical()).await?;
+        let name = |id: &str| format!("{b}/folders/{id}");
+        let create = |id: &str| control().create_folder().set_parent(&b).set_folder_id(id);
+        let read = |id: &str| control().get_folder().set_name(name(id));
+        let list = async || -> google_cloud_storage::Result<Vec<String>> {
+            Ok(collect(control().list_folders().set_parent(&b).set_page_size(1).by_item()).await?.into_iter().map(|f| f.name).collect())
+        };
+        let f = create("a/b/").set_recursive(true).send().await?;
+        assert_eq!((&f.name, f.metageneration, f.create_time.is_some(), f.update_time.is_some()), (&name("a/b/"), 1, true, true));
+        code(create("a/b/").send().await, Code::AlreadyExists);
+        assert_eq!(read("a/b/").send().await?, f);
+        code(read("a/b/").set_if_metageneration_match(9).send().await, Code::FailedPrecondition);
+        assert_eq!(list().await?, [name("a/"), name("a/b/")]);
+        let delete = |id: &str| control().delete_folder().set_name(name(id)).send();
+        code(delete("a/").await, Code::FailedPrecondition);
+        delete("a/b/").await?;
+        code(read("a/b/").send().await, Code::NotFound);
+        create("a/c/").send().await?;
+        control().delete_folder_recursive().set_name(name("a/")).poller().until_done().await?;
+        assert!(list().await?.is_empty());
+        Ok(())
     });
-    let rename = c.rename_folder().set_name(format!("{B}/folders/f/")).set_destination_folder_id("g/");
-    s.grpc("folder.rename", "StorageControl::rename_folder, get_operation (google.storage.control.v2.StorageControl/RenameFolder, google.longrunning.Operations/GetOperation)", rename.send());
-    let all = c.clone();
-    s.grpc("managed_folder.crud", "StorageControl::create_managed_folder, get_managed_folder, list_managed_folders, update_managed_folder, delete_managed_folder (google.storage.control.v2.StorageControl/CreateManagedFolder, GetManagedFolder, ListManagedFolders, UpdateManagedFolder, DeleteManagedFolder)", async move {
-        reached(all.get_managed_folder().set_name(format!("{B}/managedFolders/f/")).send().await)?;
-        reached(all.list_managed_folders().set_parent(B).by_item().next().await.transpose())?;
-        let folder = ManagedFolder::new().set_name(format!("{B}/managedFolders/f/"));
-        reached(all.update_managed_folder().set_managed_folder(folder).set_update_mask(mask("*")).send().await)?;
-        reached(all.delete_managed_folder().set_name(format!("{B}/managedFolders/f/")).send().await)?;
-        all.create_managed_folder().set_parent(B).set_managed_folder_id("f/").set_managed_folder(ManagedFolder::new()).send().await.map(drop)
+
+    s.feature("folder.rename", "", async {
+        let b = bucket("folder-rename", hierarchical()).await?;
+        for o in ["old/x", "old/sub/y"] {
+            put(storage(), &b, o, "x").await?;
+        }
+        let rename = |from: &str, to: &str| control().rename_folder().set_name(format!("{b}/folders/{from}")).set_destination_folder_id(to);
+        assert_eq!(rename("old/", "new/").poller().until_done().await?.name, format!("{b}/folders/new/"));
+        let names: Vec<_> = collect(control().list_objects().set_parent(&b).by_item()).await?.into_iter().map(|o| o.name).collect();
+        assert_eq!(names, ["new/sub/y", "new/x"]);
+        // The operation itself.
+        let op = rename("new/", "newer/").send().await?;
+        let meta = op.metadata.unwrap().to_msg::<RenameFolderMetadata>()?;
+        assert_eq!((&*meta.source_folder_id, &*meta.destination_folder_id), ("new/", "newer/"));
+        Ok(())
+    });
+
+    s.feature("managed_folder.crud", "", async {
+        let b = bucket("managed", Bucket::new().set_iam_config(uniform())).await?;
+        let name = format!("{b}/managedFolders/m/");
+        let create = || control().create_managed_folder().set_parent(&b).set_managed_folder_id("m/").set_managed_folder(ManagedFolder::new()).send();
+        let f = create().await?;
+        assert_eq!((&f.name, f.metageneration, f.create_time.is_some()), (&name, 1, true));
+        code(create().await, Code::AlreadyExists);
+        let read = || control().get_managed_folder().set_name(&name).send();
+        assert_eq!(read().await?, f);
+        assert_eq!(collect(control().list_managed_folders().set_parent(&b).by_item()).await?, [f]);
+
+        // The one thing that can be changed is the configuration of a cache.
+        let policy = RapidCachePolicy::new().set_rapid_cache_id("us-central1-a").set_ingest_on_write(IngestOnWrite::Enabled);
+        let config = RapidCacheConfig::new().set_policies([("us-central1-a", policy)]);
+        let changed = ManagedFolder::new().set_name(&name).set_rapid_cache_config(config.clone());
+        let change = || control().update_managed_folder().set_managed_folder(changed.clone()).set_update_mask(mask(["rapid_cache_config"]));
+        code(change().set_if_metageneration_match(9).send().await, Code::FailedPrecondition);
+        change().set_if_metageneration_match(1).send().await?;
+        let f = read().await?;
+        assert_eq!((f.rapid_cache_config, f.metageneration), (Some(config), 2));
+
+        let mut policy = control().get_iam_policy().set_resource(&name).send().await?;
+        let binding = Binding::new().set_role("roles/storage.objectViewer").set_members(["allUsers"]);
+        policy.bindings.push(binding.clone());
+        control().set_iam_policy().set_resource(&name).set_policy(policy).send().await?;
+        assert_eq!(control().get_iam_policy().set_resource(&name).send().await?.bindings, [binding]);
+
+        put(storage(), &b, "m/o", "x").await?;
+        let delete = || control().delete_managed_folder().set_name(&name);
+        code(delete().send().await, Code::FailedPrecondition);
+        delete().set_allow_non_empty(true).send().await?;
+        code(read().await, Code::NotFound);
+        Ok(())
+    });
+
+    s.feature("folder.storage_layout", "", async {
+        for (id, config, hns) in [("layout", hierarchical(), true), ("layout-flat", Bucket::new(), false)] {
+            let name = format!("{}/storageLayout", bucket(id, config).await?);
+            let l = control().get_storage_layout().set_name(&name).send().await?;
+            assert_eq!((&l.name, &*l.location, &*l.location_type), (&name, "US", "multi-region"));
+            assert_eq!(l.hierarchical_namespace.is_some_and(|h| h.enabled), hns);
+        }
+        Ok(())
     });
 }
 
-/// Ends the probe unless the call failed in the transport.
-fn reached<T>(result: Result<T, Error>) -> Result<(), Error> {
-    match result {
-        Err(e) if unreachable(&e) => Ok(()),
-        Err(e) => Err(e),
-        Ok(_) => Err(Error::ser("the call succeeded")),
-    }
+/// `Storage::open_object` reads any number of ranges over one stream.
+fn descriptors(s: &mut Suite) {
+    s.feature("download.chunked", "", async {
+        let b = bucket("seek", Bucket::new()).await?;
+        let o = storage().write_object(&b, "o", DATA.clone()).set_metadata([("k", "v")]).send_buffered().await?;
+        let d = storage().open_object(&b, "o").with_attempt_timeout(Duration::from_secs(5)).send().await?;
+        assert_eq!((d.object().generation, d.object().size, &*d.object().metadata["k"]), (o.generation, DATA.len() as i64, "v"));
+        assert_eq!(d.headers()["content-type"], "application/grpc");
+        // Forwards, backwards and to the end.
+        for (offset, length) in [(5, 5), (2 * MB, 100_000), (0, 1), (MB + 1, 2 * MB)] {
+            let end = DATA.len().min(offset + length);
+            assert!(all(d.read_range(ReadRange::segment(offset as u64, length as u64)).await).await? == DATA[offset..end], "{offset}");
+        }
+        code(storage().open_object(&b, "missing").send().await, Code::NotFound);
+        code(storage().open_object(&b, "o").set_if_generation_match(1).send().await, Code::FailedPrecondition);
+
+        let key = KeyAes256::new(&[b'k'; 32])?;
+        let g = storage().write_object(&b, "secret", "secret").set_key(key.clone()).send_buffered().await?.generation;
+        code(storage().open_object(&b, "secret").send().await, Code::InvalidArgument);
+        let d = storage().open_object(&b, "secret").set_generation(g).set_key(key).send().await?;
+        assert_eq!(all(d.read_range(ReadRange::all()).await).await?, b"secret");
+        Ok(())
+    });
+
+    s.feature("transfer.chunked_download", "parallel ranges of one ObjectDescriptor, there is no helper that splits the file", async {
+        let b = bucket("parallel-ranges", Bucket::new()).await?;
+        storage().write_object(&b, "o", DATA.clone()).send_buffered().await?;
+        let d = storage().open_object(&b, "o").send().await?;
+        let parts = (0..DATA.len()).step_by(MB / 2).map(|offset| {
+            let d = d.clone();
+            tokio::spawn(async move { all(d.read_range(ReadRange::segment(offset as u64, MB as u64 / 2)).await).await })
+        });
+        let mut data = Vec::new();
+        for part in futures::future::join_all(parts).await {
+            data.extend(part??);
+        }
+        assert!(data == *DATA);
+        Ok(())
+    });
+    // Neither the published storage.proto nor the emulator has these methods.
+    let session = async { storage().parallel_upload("projects/_/buckets/rust-segments", "o").create_session().await };
+    s.grpc("transfer.chunked_upload", "Storage::parallel_upload, unstable and only with --cfg google_cloud_unstable_storage_parallel_upload (google.storage.v2.Storage/CreateObjectWriteSession, BidiWriteSegment, FinalizeObjectWriteSession)", session);
+
+    s.feature("read.multi_range", "", async {
+        let b = bucket("ranges", Bucket::new()).await?;
+        storage().write_object(&b, "o", DATA.clone()).send_buffered().await?;
+        let (d, head) = storage().open_object(&b, "o").send_and_read(ReadRange::head(MB as u64 + 5)).await?;
+        let (middle, tail) = tokio::join!(d.read_range(ReadRange::segment(7, 3)), d.read_range(ReadRange::tail(4)));
+        let (head, middle, tail) = tokio::try_join!(all(head), all(middle), all(tail))?;
+        assert!(head == DATA[..MB + 5]);
+        assert_eq!((&middle[..], &tail[..]), (&DATA[7..10], &b"tail"[..]));
+
+        let e = all(d.read_range(ReadRange::offset(DATA.len() as u64 + 1)).await).await.unwrap_err();
+        let Some(ReadError::UnrecoverableBidiReadInterrupt(cause)) = e.source().and_then(|e| e.downcast_ref()) else { panic!("{e:?}") };
+        assert_eq!(cause.status().unwrap().code, Code::OutOfRange, "{e:?}");
+        Ok(())
+    });
 }
 
-/// `Storage::open_object` is the seekable reader of the data client, and the one part of it that is gRPC.
-async fn descriptors(s: &mut Suite) -> R {
-    let c = Storage::builder().with_endpoint(HOST.as_str()).with_credentials(anonymous::Builder::new().build()).with_retry_policy(NeverRetry).build().await?;
-    const OPEN: &str = "Storage::open_object and ObjectDescriptor::read_range (google.storage.v2.Storage/BidiReadObject)";
-    let open = c.open_object(B, "o").with_attempt_timeout(std::time::Duration::from_secs(5));
-    let seek = open.clone();
-    s.grpc("download.chunked", OPEN, async move {
-        let descriptor = seek.send().await?;
-        Ok((descriptor.read_range(ReadRange::segment(5, 5)).await, descriptor.object(), descriptor.headers()))
+const UNSTABLE: &str = "an unstable API, only with --cfg google_cloud_unstable_storage_bidi";
+
+/// Appendable objects exist in zonal buckets only.
+async fn zonal(name: &str) -> R<String> {
+    let zone = CustomPlacementConfig::new().set_data_locations(["US-CENTRAL1-A"]);
+    bucket(name, hierarchical().set_location("US-CENTRAL1").set_storage_class("RAPID").set_custom_placement_config(zone)).await
+}
+
+fn appendable(s: &mut Suite) {
+    s.feature("append.upload", UNSTABLE, async {
+        let b = zonal("append").await?;
+        let mut w = storage().open_appendable_object(&b, "o").set_if_generation_match(0).set_content_type("a/b").send().await?;
+        w.append(DATA.slice(..MB)).await?;
+        assert_eq!((w.flush().await?, w.persisted_size()), (MB as i64, MB as i64));
+        let o = stat(&b, "o").await?;
+        assert_eq!((o.generation, o.size, o.finalize_time, &*o.content_type), (w.generation(), MB as i64, None, "a/b"));
+        assert!(get(storage(), &b, "o").await? == DATA[..MB]);
+        w.append(DATA.slice(MB..)).await?;
+        let o = w.finalize().await?;
+        assert_eq!((o.size, o.checksums.unwrap().crc32c), (DATA.len() as i64, Some(crc32c::crc32c(&DATA))));
+        assert!(stat(&b, "o").await?.finalize_time.is_some() && get(storage(), &b, "o").await? == *DATA);
+
+        // Opened with the first data.
+        let w = storage().open_appendable_object(&b, "p").send_and_append("first").await?;
+        assert_eq!(w.finalize().await?.size, 5);
+        assert_eq!(get(storage(), &b, "p").await?, b"first");
+
+        code(storage().open_appendable_object(bucket("append-not", Bucket::new()).await?, "o").send().await, Code::InvalidArgument);
+        Ok(())
     });
-    s.grpc("transfer.chunked_download", OPEN, open.send_and_read(ReadRange::head(5)));
-    // Behind --cfg google_cloud_unstable_storage_parallel_upload, so there is nothing to call in a normal build.
-    s.blocked("transfer.chunked_upload", "grpc: Storage::parallel_upload, an unstable API (google.storage.v2.Storage/CreateObjectWriteSession, BidiWriteSegment, FinalizeObjectWriteSession)");
-    Ok(())
+
+    s.feature("append.takeover", UNSTABLE, async {
+        let b = zonal("takeover").await?;
+        let mut w = storage().open_appendable_object(&b, "o").send().await?;
+        let g = w.generation();
+        w.append("one").await?;
+        assert_eq!(w.close().await?, 3);
+        assert_eq!(stat(&b, "o").await?.finalize_time, None);
+
+        let reopen = || storage().reopen_appendable_object(&b, "o", g).with_attempt_timeout(Duration::from_secs(5));
+        code(reopen().set_if_metageneration_match(9).send().await, Code::FailedPrecondition);
+        let mut w = reopen().send().await?;
+        assert_eq!((w.persisted_size(), w.generation()), (3, g));
+        w.append("two").await?;
+        let o = w.finalize().await?;
+        assert_eq!((o.generation, o.size, o.finalize_time.is_some()), (g, 6, true));
+        assert_eq!(get(storage(), &b, "o").await?, b"onetwo");
+        assert!(reopen().send().await.is_err(), "a finalized object was opened for appending");
+        Ok(())
+    });
 }
 
 fn missing(s: &mut Suite) {

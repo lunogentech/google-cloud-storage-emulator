@@ -95,7 +95,7 @@ static class Clients
         {
             var b = Bucketed("retry-down");
             Put(b, "broken", Data);
-            Fault(new { method = "GET", path = "/broken", truncate = MB });
+            Fault(new { method = "GET", path = $"/{b}/o/broken", truncate = MB });
             var ms = new MemoryStream();
             var steps = new Steps<IDownloadProgress>();
             Throws<Exception>(() => Client.DownloadObject(b, "broken", ms, new() { ChunkSize = 100_000 }, steps));

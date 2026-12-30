@@ -1,4 +1,5 @@
 """Result reporting for the client matrix, see ../PROTOCOL.md."""
+import asyncio
 import concurrent.futures
 import inspect
 import json
@@ -7,6 +8,7 @@ import time
 import traceback
 
 _features = []
+_loop = asyncio.new_event_loop()  # one for all coroutines, gRPC channels are bound to it
 _lock = threading.Lock()
 
 
@@ -47,7 +49,9 @@ def _run(entry):
     res = {"feature": name, "status": "pass"}
     start = time.perf_counter()
     try:
-        fn()
+        done = fn()
+        if inspect.iscoroutine(done):
+            asyncio.run_coroutine_threadsafe(asyncio.wait_for(done, 30), _loop).result()
         if note:
             res["note"] = note
     except NotAvailable as e:
@@ -62,6 +66,7 @@ def _run(entry):
 
 
 def run():
+    threading.Thread(target=_loop.run_forever, daemon=True).start()
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         list(pool.map(_run, _features))
 
@@ -77,6 +82,14 @@ def surface(*classes):
 def raises(kind, fn, *args, **kw):
     try:
         fn(*args, **kw)
+    except kind as e:
+        return e
+    raise AssertionError(f"expected {kind.__name__ if isinstance(kind, type) else kind}")
+
+
+async def araises(kind, awaitable):
+    try:
+        await awaitable
     except kind as e:
         return e
     raise AssertionError(f"expected {kind.__name__ if isinstance(kind, type) else kind}")

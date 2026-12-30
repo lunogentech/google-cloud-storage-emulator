@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"google-cloud-storage-emulator/internal/discovery"
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/discovery"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 // Object fields users may set.
@@ -209,6 +209,9 @@ func patchObject(c *call) (any, error) {
 	}
 	predefined := c.q.Get("predefinedAcl")
 	o, err := c.st.UpdateObject(c.v["bucket"], c.v["object"], c.int64("generation"), c.conds("if"), func(b *store.Bucket, o *store.Object) error {
+		if err := c.checkUpdate(o.ETag()); err != nil {
+			return err
+		}
 		old := o.Attrs.Clone()
 		if b.UniformAccess() && (patch["acl"] != nil || predefined != "") {
 			return store.ErrUniformAccess("update", "an object")
@@ -220,6 +223,7 @@ func patchObject(c *call) (any, error) {
 				}
 			}
 		}
+		c.clearFields(o.Attrs, "storageClass")
 		mergePatch(o.Attrs, patch)
 		if m, ok := o.Attrs["metadata"].(map[string]any); ok && len(m) == 0 {
 			delete(o.Attrs, "metadata")
@@ -242,10 +246,11 @@ func patchObject(c *call) (any, error) {
 }
 
 // copyAttrs builds destination attributes from the source and an optional
-// replacement resource, which overrides everything when present.
-func copyAttrs(src *store.Object, body map[string]any) store.Attrs {
+// replacement resource, which overrides everything when present. In the JSON
+// API a resource with only a storage class or ACL replaces nothing else, in gRPC
+// (replaced is true) any resource does.
+func copyAttrs(src *store.Object, body map[string]any, replaced bool) store.Attrs {
 	var a store.Attrs
-	replaced := false
 	for _, k := range objectWritable {
 		if _, ok := body[k]; ok && k != "acl" {
 			replaced = true
@@ -294,7 +299,7 @@ func copyObject(c *call) (any, error) {
 		return nil, err
 	}
 	_, o, err := c.st.Copy(src, dst, func(o *store.Object, p *store.Put) (bool, error) {
-		p.Attrs = copyAttrs(o, body)
+		p.Attrs = copyAttrs(o, body, c.overwrite)
 		return true, nil
 	})
 	if err != nil {
@@ -351,7 +356,7 @@ func rewriteObject(c *call) (any, error) {
 		}
 	}
 	from, o, err := c.st.Copy(src, dst, func(o *store.Object, p *store.Put) (bool, error) {
-		p.Attrs = copyAttrs(o, body)
+		p.Attrs = copyAttrs(o, body, c.overwrite)
 		if limit == 0 {
 			written = o.Size
 			return true, nil
@@ -466,7 +471,7 @@ func bulkRestore(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.operation(c.v["bucket"], "bulk-restore-objects", map[string]any{})
+	return c.operation(c.v["bucket"], "bulk-restore-objects", map[string]any{}, map[string]any{})
 }
 
 func viewFullContext(c *call) (any, error) {

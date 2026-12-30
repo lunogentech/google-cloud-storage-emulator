@@ -7,11 +7,11 @@ using Patch = gcs::BucketMetadataPatchBuilder;
 
 FEATURE("config.versioning") {
   auto const b = bucket("versioning", Meta().enable_versioning());
-  CHECK(fresh(b).versioning()->enabled);
+  CHECK(fresh(b).versioning().value().enabled);
   edit(b, [](auto& m) { m.disable_versioning(); });
-  CHECK(!fresh(b).versioning()->enabled);
+  CHECK(!fresh(b).versioning().value().enabled);
   patch(b, Patch().SetVersioning(gcs::BucketVersioning(true)));
-  CHECK(fresh(b).versioning()->enabled);
+  CHECK(fresh(b).versioning().value().enabled);
   patch(b, Patch().ResetVersioning());
   CHECK(!fresh(b).has_versioning());
   edit(b, [](auto& m) { m.set_versioning(gcs::BucketVersioning{true}); });
@@ -50,7 +50,7 @@ FEATURE("config.lifecycle") {
   edit(b, [](auto& m) { m.reset_lifecycle(); });
   CHECK(!fresh(b).has_lifecycle());
   patch(b, Patch().SetLifecycle({{Rule(Rule::MatchesStorageClass("NEARLINE"), Rule::Delete())}}));
-  eq(fresh(b).lifecycle_as_optional()->rule.size(), 1U);
+  eq(fresh(b).lifecycle_as_optional().value().rule.size(), 1U);
   patch(b, Patch().ResetLifecycle());
   CHECK(!fresh(b).has_lifecycle());
 }
@@ -84,13 +84,13 @@ FEATURE("config.website") {
 }
 
 FEATURE("config.logging") {
-  gcs::BucketLogging const logs{"cpp-logs", "pre"};
+  gcs::BucketLogging const logs{PREFIX + "logs", "pre"};
   auto const b = bucket("logging", Meta().set_logging(logs));
   eq(fresh(b).logging(), logs);
   edit(b, [](auto& m) { m.reset_logging(); });
   CHECK(!fresh(b).has_logging());
   patch(b, Patch().SetLogging(logs));
-  eq(fresh(b).logging_as_optional()->log_object_prefix, "pre");
+  eq(fresh(b).logging_as_optional().value().log_object_prefix, "pre");
   patch(b, Patch().ResetLogging());
   CHECK(!fresh(b).has_logging());
 }
@@ -125,14 +125,24 @@ FEATURE("config.default_kms") {
 }
 
 FEATURE("config.encryption_enforcement") {
+  auto const modes = [](std::string const& b) {
+    if (GRPC) {
+      note("written with UpdateBucket, as PatchBucket throws a JSON exception without a KMS key; read with AsyncClient::GetBucket, as BucketMetadata lacks the setting");
+      auto const e = async().GetBucket(gcs::BucketName(b)).get().value().encryption();
+      CHECK(e.customer_supplied_encryption_enforcement_config().effective_time().seconds() > 0);
+      return Names{e.google_managed_encryption_enforcement_config().restriction_mode(), e.customer_managed_encryption_enforcement_config().restriction_mode(),
+                   e.customer_supplied_encryption_enforcement_config().restriction_mode()};
+    }
+    auto const e = fresh(b).encryption_as_optional().value();
+    CHECK(e.customer_supplied_encryption_enforcement_config.effective_time > Clock::time_point());
+    return Names{e.google_managed_encryption_enforcement_config.restriction_mode, e.customer_managed_encryption_enforcement_config.restriction_mode,
+                 e.customer_supplied_encryption_enforcement_config.restriction_mode};
+  };
   gcs::BucketEncryption const rules("", {"NotRestricted", {}}, {"NotRestricted", {}}, {"FullyRestricted", {}});
   auto const b = bucket("enforce");
-  patch(b, Patch().SetEncryption(rules));
-  auto const e = fresh(b).encryption_as_optional().value();
-  eq(e.google_managed_encryption_enforcement_config.restriction_mode, "NotRestricted");
-  eq(e.customer_managed_encryption_enforcement_config.restriction_mode, "NotRestricted");
-  eq(e.customer_supplied_encryption_enforcement_config.restriction_mode, "FullyRestricted");
-  CHECK(e.customer_supplied_encryption_enforcement_config.effective_time > Clock::time_point());
+  if (GRPC) ok(client().UpdateBucket(b, fresh(b).set_encryption(rules)).status());
+  else patch(b, Patch().SetEncryption(rules));
+  eq(modes(b), Names{"NotRestricted", "NotRestricted", "FullyRestricted"});
   patch(b, Patch().ResetEncryption());
   CHECK(!fresh(b).has_encryption());
 }
@@ -148,7 +158,7 @@ FEATURE("config.retention_policy") {
   CHECK(!fresh(b).has_retention_policy());
   ok(client().DeleteObject(b, "o"));
   patch(b, Patch().SetRetentionPolicy(60s));
-  CHECK(fresh(b).retention_policy_as_optional()->retention_period == 60s);
+  CHECK(fresh(b).retention_policy_as_optional().value().retention_period == 60s);
   patch(b, Patch().ResetRetentionPolicy());
   CHECK(!fresh(b).has_retention_policy());
 }
@@ -174,11 +184,12 @@ FEATURE("config.uniform_access") {
   patch(b, Patch().SetIamConfiguration(uniform(true)));
   auto const c = fresh(b).iam_configuration().uniform_bucket_level_access.value();
   CHECK(c.enabled && c.locked_time > Clock::now());
-  fails(400, client().ListBucketAcl(b));
+  fails(400, client().CreateBucketAcl(b, "allUsers", "READER"));
+  if (!GRPC) fails(400, client().ListBucketAcl(b));  // over gRPC a GetBucket without ACLs in the response
   patch(b, Patch().SetIamConfiguration(uniform(false)));
   ok(client().ListBucketAcl(b).status());
   edit(b, [](auto& m) { m.set_iam_configuration(uniform(true)); });
-  CHECK(fresh(b).iam_configuration().uniform_bucket_level_access->enabled);
+  CHECK(fresh(b).iam_configuration().uniform_bucket_level_access.value().enabled);
   edit(b, [](auto& m) { m.reset_iam_configuration(); });
   auto const without = [&] { return !fresh(b).has_iam_configuration() || !fresh(b).iam_configuration().uniform_bucket_level_access.value().enabled; };
   CHECK(without());
@@ -191,14 +202,17 @@ FEATURE("config.public_access_prevention") {
   auto const b = bucket("pap");
   for (auto const& mode : {gcs::PublicAccessPreventionEnforced(), gcs::PublicAccessPreventionInherited()}) {
     patch(b, Patch().SetIamConfiguration({{}, mode}));
-    eq(fresh(b).iam_configuration_as_optional()->public_access_prevention.value(), mode);
+    eq(fresh(b).iam_configuration_as_optional().value().public_access_prevention.value(), mode);
   }
 }
 
 FEATURE("config.autoclass") {
-  auto const b = bucket("autoclass", Meta().set_autoclass(gcs::BucketAutoclass(true)));
-  eq(fresh(b).autoclass().terminal_storage_class, "NEARLINE");
-  patch(b, Patch().SetAutoclass(gcs::BucketAutoclass(true, "ARCHIVE")));
+  auto const nearline = bucket("autoclass-nearline", Meta().set_autoclass(gcs::BucketAutoclass(true)));
+  eq(fresh(nearline).autoclass().terminal_storage_class, "NEARLINE");
+  gcs::BucketAutoclass const archive(true, "ARCHIVE");
+  auto const b = bucket("autoclass", GRPC ? Meta().set_autoclass(archive) : Meta());
+  if (GRPC) note("the terminal class can only be set when a bucket is created: PatchBucket and UpdateBucket drop it over gRPC");
+  if (!GRPC) patch(b, Patch().SetAutoclass(archive));
   auto const a = fresh(b).autoclass_as_optional().value();
   CHECK(a.enabled && a.toggle_time > Clock::time_point() && a.terminal_storage_class_update > Clock::time_point());
   eq(a.terminal_storage_class, "ARCHIVE");
@@ -229,7 +243,7 @@ FEATURE("config.custom_placement") {
   auto const b = fresh(bucket("placement", Meta().set_location("US").set_custom_placement_config({regions})));
   CHECK(b.has_custom_placement_config());
   eq(b.custom_placement_config().data_locations, regions);
-  eq(b.custom_placement_config_as_optional()->data_locations, regions);
+  eq(b.custom_placement_config_as_optional().value().data_locations, regions);
   eq(b.location_type(), "dual-region");
 }
 
@@ -254,7 +268,8 @@ FEATURE("config.hierarchical_namespace") {
   auto const b = bucket("hns", Meta().set_hierarchical_namespace({true}).set_iam_configuration(uniform(true)));
   CHECK(fresh(b).has_hierarchical_namespace() && fresh(b).hierarchical_namespace().enabled);
   CHECK(fresh(b).hierarchical_namespace_as_optional() == gcs::BucketHierarchicalNamespace{true});
-  // Only possible when the bucket is created.
+  if (GRPC) return;
+  // Only possible when the bucket is created. PatchBucket drops the setting over gRPC.
   auto const flat = bucket("hns-flat", Meta().set_iam_configuration(uniform(true)));
   CHECK(!client().PatchBucket(flat, Patch().SetHierarchicalNamespace({true})).ok());
 }

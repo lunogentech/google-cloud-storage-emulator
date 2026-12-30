@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"google-cloud-storage-emulator/internal/server"
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/server"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 func env(name, def string) string {
@@ -94,7 +94,7 @@ func run() error {
 	if *verbose {
 		h = logRequests(srv)
 	}
-	// Prior-knowledge HTTP/2 lets clients multiplex without TLS.
+	// gRPC needs HTTP/2, without TLS clients start with it right away.
 	var proto http.Protocols
 	proto.SetHTTP1(true)
 	proto.SetUnencryptedHTTP2(true)
@@ -161,6 +161,9 @@ type statusWriter struct {
 }
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Flush is needed for gRPC streams.
+func (w *statusWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
 
 func (w *statusWriter) WriteHeader(c int) { w.code = c; w.ResponseWriter.WriteHeader(c) }
 

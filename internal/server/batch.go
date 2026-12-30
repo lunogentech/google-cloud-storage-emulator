@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"strings"
 
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 const maxBatch = 100

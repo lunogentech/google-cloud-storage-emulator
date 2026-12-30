@@ -1,11 +1,8 @@
-// Notifications, HMAC keys, batches, transfer helpers, folders.
+// Notifications, HMAC keys, batches, transfer helpers.
 using Google.Apis.Requests;
-using Google.Apis.Util;
 
 static class Resources
 {
-    const string Generated = "through the generated client.Service, not wrapped by StorageClient";
-
     /// <summary>Waits for a long-running operation.</summary>
     public static void Finish(string bucket, GoogleLongrunningOperation op)
     {
@@ -94,57 +91,5 @@ static class Resources
         Na("transfer.download_many", helper);
         Na("transfer.chunked_upload", helper + "; uploads are always one sequential resumable session");
         Na("transfer.chunked_download", helper + "; DownloadObject is a single request");
-
-        Feature("folder.crud", () =>
-        {
-            var b = Bucketed("folders", Hierarchical);
-            var folders = Client.Service.Folders;
-            var f = folders.Insert(new() { Name = "a/" }, b).Execute();
-            Eq((f.Name, f.Metageneration, f.CreateTimeDateTimeOffset != null), ("a/", 1, true));
-            Fails(409, () => folders.Insert(new() { Name = "a/" }, b).Execute());
-            folders.Insert(new() { Name = "b/c/" }, b).With(r => r.Recursive = true).Execute();
-            Eq(folders.Get(b, "b/c/").Execute().Name, "b/c/");
-            Eq(folders.List(b).Execute().Items.Select(x => x.Name), new[] { "a/", "b/", "b/c/" });
-            Eq(folders.List(b).With(r => r.Prefix = "b/").Execute().Items.Select(x => x.Name), new[] { "b/", "b/c/" });
-            var page = folders.List(b).With(r => r.PageSize = 2).Execute();
-            Eq(folders.List(b).With(r => r.PageToken = page.NextPageToken).Execute().Items.Select(x => x.Name), new[] { "b/c/" });
-            folders.Delete(b, "a/").Execute();
-            Fails(404, () => folders.Get(b, "a/").Execute());
-            Fails(409, () => folders.Delete(b, "b/").Execute());
-            folders.DeleteRecursive(b, "b/").Execute();
-            Eq(folders.List(b).Execute().Items, null);
-            Eq(Client.Service.Buckets.GetStorageLayout(b).Execute().HierarchicalNamespace.Enabled, true);
-        }, note: Generated);
-
-        Feature("folder.rename", () =>
-        {
-            var b = Bucketed("rename", Hierarchical);
-            var folders = Client.Service.Folders;
-            folders.Insert(new() { Name = "old/" }, b).Execute();
-            Put(b, "old/x");
-            Finish(b, folders.Rename(b, "old/", "new/").Execute());
-            Eq((Names(Client.ListObjects(b)), Read(b, "new/x")), (new[] { "new/x" }, Small));
-            Fails(404, () => folders.Get(b, "old/").Execute());
-        }, note: Generated);
-
-        Feature("managed_folder.crud", () =>
-        {
-            var b = Bucketed("managed", new() { IamConfiguration = new() { UniformBucketLevelAccess = new() { Enabled = true } } });
-            var folders = Client.Service.ManagedFolders;
-            Eq(folders.Insert(new() { Name = "a/" }, b).Execute().Name, "a/");
-            folders.Insert(new() { Name = "b/" }, b).Execute();
-            Check(folders.Get(b, "a/").Execute() is { Metageneration: 1, CreateTimeRaw: not null });
-            Eq(folders.List(b).Execute().Items.Select(x => x.Name), new[] { "a/", "b/" });
-            Eq(folders.List(b).With(r => r.Prefix = "b").Execute().Items.Single().Name, "b/");
-            var policy = folders.GetIamPolicy(b, "a/").Execute();
-            policy.Bindings = [new() { Role = "roles/storage.objectViewer", Members = ["allUsers"] }];
-            folders.SetIamPolicy(policy, b, "a/").Execute();
-            Eq(folders.GetIamPolicy(b, "a/").Execute().Bindings.Single().Members, new[] { "allUsers" });
-            Eq(folders.TestIamPermissions(b, "a/", new Repeatable<string>(["storage.objects.get"])).Execute().Permissions, new[] { "storage.objects.get" });
-            Put(b, "a/x");
-            Fails(409, () => folders.Delete(b, "a/").Execute());
-            folders.Delete(b, "a/").With(r => r.AllowNonEmpty = true).Execute();
-            Fails(404, () => folders.Get(b, "a/").Execute());
-        }, note: Generated);
     }
 }

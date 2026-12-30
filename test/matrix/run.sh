@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the client matrix with compose.yaml. Usage: test/matrix/run.sh [lang[@sdk-version] ...]
+# Runs the client matrix with compose.yaml. Usage: test/matrix/run.sh [suite[@sdk-version] ...]
+# A suite is a language, with -grpc for the same tests over gRPC.
 # Without arguments all suites run and RESULTS.md, LIMITATIONS.md and SURFACE.md are rewritten.
 #
 #   IMAGE=name          test this emulator image instead of building one from the sources
@@ -35,8 +36,9 @@ cleanup() {
   done
   compose down -v --remove-orphans --timeout 1 >/dev/null 2>&1 || true
 }
+services=$(compose config --services)
 for s in "${suites[@]}"; do
-  [ -f "test/matrix/${s%%@*}/Dockerfile" ] || { echo "no suite named ${s%%@*}" >&2; exit 2; }
+  grep -qx "${s%%@*}" <<<"$services" || { echo "no suite named ${s%%@*}" >&2; exit 2; }
 done
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -45,7 +47,7 @@ if [ -n "${IMAGE:-}" ]; then build fixtures; else build fixtures gcs; fi
 compose up -d --no-build --wait gcs
 compose run --rm -T --no-deps fixtures
 
-suite() { # lang[@version]
+suite() { # name[@version]
   local lang=${1%%@*}
   [ "$lang" = "$1" ] || export SDK_VERSION=${1#*@}
   build "$lang" </dev/null >&2 || { echo "@crash image build failed"; return; }

@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 func (c *call) download(bucket, name string, gen int64) (any, error) {

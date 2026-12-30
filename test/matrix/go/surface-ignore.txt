@@ -1,10 +1,10 @@
-storage\.(NewGRPCClient|CheckDirectConnectivitySupported|WithGRPCBidiReads|WithAppendableUploads) # gRPC transport only
-MultiRangeDownloader\..*|ObjectHandle\.NewMultiRangeDownloader|(ObjectHandle|Reader)\.ReadHandle # gRPC bidirectional reads only
-storage\.With(DisableMRDReadChecksum|MinConnections|MaxConnections|TargetPendingBytes|TargetPendingRanges) # options of the MultiRangeDownloader, gRPC only
-Writer\.Flush|ObjectHandle\.NewWriterFromAppendableObject # appendable objects, gRPC only
+storage\.CheckDirectConnectivitySupported|experimental\.(WithDirectConnectivityEnforced|WithDirectPathXdsOverInterconnect) # direct connectivity, exists only inside Google Cloud
 Writer\.Abort # unimplemented in the SDK, always returns an error
-storage\.WithDisabledClientMetrics # switches off the metrics of the gRPC client
-experimental\.(WithDirectConnectivityEnforced|WithDirectPathXdsOverInterconnect|WithGRPCKeepalive) # gRPC transport only
 experimental\.WithBufferPool # documented as not supported at the moment, memory of the gRPC parallel upload
 iam\.InternalNewHandle.* # internal constructors, used by BucketHandle.IAM
 transfermanager\.WithPerOpTimeout # broken in the SDK: setOptionsOnContext defers cancel(), so every download fails with "context canceled"
+(StorageControlClient\.|^)\w*(AnywhereCache|RapidCache|Intelligence|FindingSummary)\w*(\..*)? # caches and Storage Intelligence are not emulated (UNIMPLEMENTED)
+apiv2\.NewStorageControlRESTClient # calls /v2/projects/_/buckets/..., which storage.googleapis.com does not serve either
+StorageControlClient\.UpdateManagedFolder # changes only the configuration of rapid caches
+StorageControlClient\.Connection|apiv2\.DefaultAuthScopes # nothing to do with the server; Connection is deprecated
+(Managed)?FolderIterator\.All # the same as Next, as a range function

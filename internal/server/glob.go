@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 // compileGlob translates a matchGlob pattern to a predicate, following

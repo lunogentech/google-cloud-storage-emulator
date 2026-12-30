@@ -32,6 +32,7 @@ FEATURE("copy.override_metadata") {
     eq(fresh(b, name).metadata(), Map{{"new", "2"}});
     eq(fresh(b, name).content_type(), "c/d");
   }
+  if (GRPC) return note("DestinationKmsKeyName not checked: the client sends destination.kms_key, which must not be populated, instead of destination_kms_key");
   eq(fresh(b, "r").kms_key_name().rfind(KMS, 0), 0U);
 }
 
@@ -69,7 +70,7 @@ FEATURE("rewrite.multi_call") {
   eq(progress.total_bytes_rewritten, MB);
   eq(first.CurrentProgress().value().total_bytes_rewritten, MB);
   int calls = 0;
-  auto rest = gcs::Client(client_options()).ResumeRewriteObject(b, "o", to, "c", first.token(), limit);
+  auto rest = make_client(client_options()).ResumeRewriteObject(b, "o", to, "c", first.token(), limit);
   auto const o = rest.ResultWithProgressCallback([&](StatusOr<gcs::RewriteProgress> const& p) { ok(p.status()), ++calls; }).value();
   eq(calls, 3);
   eq(o.size(), DATA.size());
@@ -95,11 +96,16 @@ FEATURE("compose.basic") {
   eq(list(b), Names{"1", "2", "c", "many"});
 }
 
-// ComposeSourceObject::if_generation_match is sent as sourceObjects[].ifGenerationMatch, a field the API does not have.
-FEATURE("compose.precondition", "target only: the SDK sends the source precondition outside of objectPreconditions, where the API does not look for it") {
+FEATURE("compose.precondition") {
   auto const b = bucket("compose-cond");
   auto const gen = put(b, "o").generation();
   auto const compose = [&](std::int64_t generation, auto... options) { return client().ComposeObject(b, {{"o", generation, generation}}, "c", options...); };
+  if (GRPC) {
+    fails(412, client().ComposeObject(b, {{"o", {}, gen + 1}}, "c"));
+  } else {
+    // ComposeSourceObject::if_generation_match is sent as sourceObjects[].ifGenerationMatch, a field the API does not have.
+    note("target only: the SDK sends the source precondition outside of objectPreconditions, where the API does not look for it");
+  }
   ok(compose(gen, gcs::IfGenerationMatch(0)).status());
   fails(404, compose(1));  // a source generation that does not exist
   fails(412, compose(gen, gcs::IfGenerationMatch(0)));

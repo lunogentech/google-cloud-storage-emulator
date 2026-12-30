@@ -1,5 +1,7 @@
-// Notifications, HMAC keys, transfer helpers, folders and the behaviour of the client itself.
+// Notifications, HMAC keys, transfer helpers and the behaviour of the client itself.
 #include "harness.h"
+#include "google/cloud/grpc_options.h"
+#include "google/cloud/storage/grpc_plugin.h"
 #include "google/cloud/storage/parallel_upload.h"
 #include <algorithm>
 #include <cstdlib>
@@ -9,6 +11,7 @@
 // ---- other resources ----
 
 FEATURE("notification.crud") {
+  rest_only("CreateNotification, GetNotification, ListNotifications and DeleteNotification are kUnimplemented in the gRPC client");
   auto const b = bucket("notif");
   auto const topic = "projects/" + PROJECT + "/topics/t";
   auto const meta = gcs::NotificationMetadata().append_event_type(gcs::event_type::ObjectFinalize()).append_event_type(gcs::event_type::ObjectDelete())
@@ -44,6 +47,7 @@ FEATURE("notification.crud") {
 }
 
 FEATURE("hmac.crud") {
+  rest_only("CreateHmacKey, GetHmacKey, ListHmacKeys, UpdateHmacKey and DeleteHmacKey are kUnimplemented in the gRPC client");
   using Key = gcs::HmacKeyMetadata;
   auto const mail = "cpp@x.iam.gserviceaccount.com"s;
   auto const created = client().CreateHmacKey(mail).value();
@@ -68,6 +72,7 @@ FEATURE("hmac.crud") {
 }
 
 FEATURE("project.service_account") {
+  rest_only("GetServiceAccount is kUnimplemented in the gRPC client");
   auto const s = client().GetServiceAccount().value();
   CHECK(s.email_address().find('@') != std::string::npos);
   eq(s.kind(), "storage#serviceAccount");
@@ -107,56 +112,77 @@ FEATURE("transfer.chunked_download", "no download helper; the test reads ranges 
   eq(got == DATA, true);
 }
 
-UNSUPPORTED("folder.crud", "blocked", "grpc: folders are only in storagecontrol_v2::StorageControlClient, which has no REST transport");
-UNSUPPORTED("folder.rename", "blocked", "grpc: folders are only in storagecontrol_v2::StorageControlClient, which has no REST transport");
-UNSUPPORTED("managed_folder.crud", "blocked", "grpc: managed folders are only in storagecontrol_v2::StorageControlClient, which has no REST transport");
-
 // ---- client behaviour ----
 
 FEATURE("client.emulator_env") {
   auto const probe = [](std::string const& variables) { return std::system(("env " + variables + " GOOGLE_CLOUD_PROJECT=" + PROJECT + " ./suite probe").c_str()) == 0; };
   if (probe("")) return;
+  if (GRPC) {
+    CHECK(probe("CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT=" + HOST_PORT));
+    throw NotAvailable("the gRPC client ignores STORAGE_EMULATOR_HOST; it reads CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT, which works with host:port");
+  }
   CHECK(probe("CLOUD_STORAGE_EMULATOR_ENDPOINT=" + HOST));
   throw NotAvailable("the SDK ignores STORAGE_EMULATOR_HOST; it reads CLOUD_STORAGE_EMULATOR_ENDPOINT, which works with the same value");
 }
 
+namespace {
+gcs::Client configured() {
+  if (GRPC)
+    return gcs::MakeGrpcClient(Options{}
+                                   .set<gc::EndpointOption>(HOST_PORT)
+                                   .set<gc::UnifiedCredentialsOption>(gc::MakeInsecureCredentials())
+                                   .set<gcs::ProjectIdOption>(PROJECT)
+                                   .set<gc::UserAgentProductsOption>({"matrix"})
+                                   .set<gc::GrpcNumChannelsOption>(1)
+                                   .set<gcs::TransferStallTimeoutOption>(10s)
+                                   .set<gcs::DownloadStallTimeoutOption>(10s)
+                                   .set<gc::storage_experimental::EnableGrpcMetricsOption>(false));
+  return gcs::Client(Options{}
+                         .set<gcs::RestEndpointOption>(HOST)
+                         .set<gcs::IamEndpointOption>(HOST)
+                         .set<gc::UnifiedCredentialsOption>(gc::MakeServiceAccountCredentialsFromFile(SA))
+                         .set<gcs::ProjectIdOption>(PROJECT)
+                         .set<gc::UserAgentProductsOption>({"matrix"})
+                         .set<gcs::RetryPolicyOption>(gcs::LimitedTimeRetryPolicy(5s).clone())
+                         .set<gcs::ConnectionPoolSizeOption>(2)
+                         .set<gcs::MaximumCurlSocketRecvSizeOption>(128 * KB)
+                         .set<gcs::MaximumCurlSocketSendSizeOption>(128 * KB)
+                         .set<gcs::TransferStallTimeoutOption>(10s)
+                         .set<gcs::TransferStallMinimumRateOption>(1)
+                         .set<gcs::DownloadStallTimeoutOption>(10s)
+                         .set<gcs::DownloadStallMinimumRateOption>(1)
+                         .set<gcs::EnableCurlSslLockingOption>(true)
+                         .set<gcs::EnableCurlSigpipeHandlerOption>(true)
+                         .set<gc::storage_experimental::HttpVersionOption>("1.1")
+                         .set<gc::storage_experimental::HttpConnectTimeoutOption>(5s));
+}
+}  // namespace
+
 FEATURE("client.endpoint_option") {
-  gcs::Client c(Options{}
-                    .set<gcs::RestEndpointOption>(HOST)
-                    .set<gcs::IamEndpointOption>(HOST)
-                    .set<gc::UnifiedCredentialsOption>(gc::MakeServiceAccountCredentialsFromFile(SA))
-                    .set<gcs::ProjectIdOption>(PROJECT)
-                    .set<gc::UserAgentProductsOption>({"matrix"})
-                    .set<gcs::RetryPolicyOption>(gcs::LimitedTimeRetryPolicy(5s).clone())
-                    .set<gcs::ConnectionPoolSizeOption>(2)
-                    .set<gcs::MaximumCurlSocketRecvSizeOption>(128 * KB)
-                    .set<gcs::MaximumCurlSocketSendSizeOption>(128 * KB)
-                    .set<gcs::TransferStallTimeoutOption>(10s)
-                    .set<gcs::TransferStallMinimumRateOption>(1)
-                    .set<gcs::DownloadStallTimeoutOption>(10s)
-                    .set<gcs::DownloadStallMinimumRateOption>(1)
-                    .set<gcs::EnableCurlSslLockingOption>(true)
-                    .set<gcs::EnableCurlSigpipeHandlerOption>(true)
-                    .set<gc::storage_experimental::HttpVersionOption>("1.1")
-                    .set<gc::storage_experimental::HttpConnectTimeoutOption>(5s));
+  auto c = configured();
   auto const copy = c;
   CHECK(copy == c && c != client());
-  auto const b = c.CreateBucket("cpp-endpoint", gcs::BucketMetadata(), gcs::CustomHeader("x-goog-custom-audit-k", "v")).value().name();
+  auto const b = c.CreateBucket(PREFIX + "endpoint", gcs::BucketMetadata(), gcs::CustomHeader("x-goog-custom-audit-k", "v")).value().name();
   c.InsertObject(b, "o", DATA).value();
   eq(slurp(c.ReadObject(b, "o")) == DATA, true);
+  if (GRPC) return;  // all other credentials need TLS
   gcs::Client const token(client_options().set<gc::UnifiedCredentialsOption>(gc::MakeAccessTokenCredentials("token", Clock::now() + 1h)));
   eq(gcs::Client(token).GetBucketMetadata(b).value().name(), b);
 }
 
 FEATURE("client.error_details") {
-  auto const status = client().GetBucketMetadata("cpp-nope").status();
+  auto const status = client().GetBucketMetadata(PREFIX + "nope").status();
   eq(status.code(), StatusCode::kNotFound);
-  eq(status.error_info().reason(), "notFound");
-  eq(status.error_info().domain(), "global");
-  eq(status.error_info().metadata().at("http_status_code"), "404");
+  if (GRPC) {
+    note("code and message; the gRPC status has no google.rpc.ErrorInfo, whether the real service sends one could not be verified");
+  } else {
+    eq(status.error_info().reason(), "notFound");
+    eq(status.error_info().domain(), "global");
+    eq(status.error_info().metadata().at("http_status_code"), "404");
+  }
   CHECK(status.message().find("does not exist") != std::string::npos);
   try {
-    client().GetBucketMetadata("cpp-nope").value();
+    client().GetBucketMetadata(PREFIX + "nope").value();
     CHECK(!"value() must throw");
   } catch (gc::RuntimeStatusError const& e) {
     eq(e.status(), status);
@@ -166,22 +192,25 @@ FEATURE("client.error_details") {
 FEATURE("client.retry") {
   auto const b = bucket("retry");
   put(b, "retry-me");
-  fault(R"({"method":"GET","path":"cpp-retry/o/retry-me","status":503,"times":2})");
+  auto const unavailable = [&](std::string const& method, std::string const& path, std::string const& rpc, int times) {
+    fault(b, method, path, rpc, R"("status":503,"times":)" + std::to_string(times));
+  };
+  unavailable("GET", "/o/retry-me", "GetObject", 2);
   eq(fresh(b, "retry-me").size(), 4U);
-  fault(R"({"method":"POST","path":"cpp-retry/o?","status":503,"times":2})");
+  unavailable("POST", "/o?", "WriteObject", 2);
   put(b, "o", "data", gcs::IfGenerationMatch(0));
   // Without a precondition the strict policy does not repeat an upload.
-  gcs::Client strict(client_options().set<gcs::IdempotencyPolicyOption>(gcs::StrictIdempotencyPolicy().clone()));
-  fault(R"({"method":"POST","path":"cpp-retry/o?","status":503,"times":1})");
+  auto strict = make_client(client_options().set<gcs::IdempotencyPolicyOption>(gcs::StrictIdempotencyPolicy().clone()));
+  unavailable("POST", "/o?", "WriteObject", 1);
   fails(503, strict.InsertObject(b, "strict", "data"));
-  gcs::Client always(client_options().set<gcs::IdempotencyPolicyOption>(gcs::AlwaysRetryIdempotencyPolicy().clone()));
-  fault(R"({"method":"POST","path":"cpp-retry/o?","status":503,"times":1})");
+  auto always = make_client(client_options().set<gcs::IdempotencyPolicyOption>(gcs::AlwaysRetryIdempotencyPolicy().clone()));
+  unavailable("POST", "/o?", "WriteObject", 1);
   ok(always.InsertObject(b, "always", "data").status());
-  gcs::Client once(client_options().set<gcs::RetryPolicyOption>(gcs::LimitedErrorCountRetryPolicy(1).clone()));
-  fault(R"({"method":"GET","path":"cpp-retry/o/retry-me","status":503,"times":2})");
+  auto once = make_client(client_options().set<gcs::RetryPolicyOption>(gcs::LimitedErrorCountRetryPolicy(1).clone()));
+  unavailable("GET", "/o/retry-me", "GetObject", 2);
   fails(503, once.GetObjectMetadata(b, "retry-me"));
   ok(once.GetObjectMetadata(b, "retry-me").status());
-  fault(R"({"method":"PUT","path":"cpp-retry/o?","status":503,"times":2})");  // the chunks of a resumable upload
+  unavailable("PUT", "/o?", "WriteObject", 2);  // the chunks of a resumable upload
   auto w = client().WriteObject(b, "stream", gcs::UploadBufferSize(MB));
   w << DATA;
   w.Close();
@@ -189,9 +218,9 @@ FEATURE("client.retry") {
 }
 
 FEATURE("client.retry_download") {
-  auto const b = bucket("retry-down");
+  auto const b = bucket("broken");
   put(b, "broken", DATA);
-  fault(R"({"method":"GET","path":"cpp-retry-down/o/broken","truncate":1000000})");
+  fault(b, "GET", "/o/broken", "ReadObject", R"("truncate":1000000)");
   auto r = client().ReadObject(b, "broken");
   eq(std::string(std::istreambuf_iterator<char>(r), {}) == DATA, true);
   ok(r.status());

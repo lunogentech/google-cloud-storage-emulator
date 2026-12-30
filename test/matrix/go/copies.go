@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"net/http"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"cloud.google.com/go/storage"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func typed(w *storage.Writer) { w.ContentType, w.Metadata = "a/b", meta{"k": "v"} }
@@ -63,13 +65,7 @@ func init() {
 	})
 
 	feature("rewrite.multi_call", func(ctx context.Context) {
-		c := intercepted(ctx, func(r *http.Request) (*http.Response, error) {
-			if strings.Contains(r.URL.Path, "/rewriteTo/") {
-				r = r.Clone(r.Context())
-				r.URL.RawQuery += "&maxBytesRewrittenPerCall=1048576"
-			}
-			return http.DefaultTransport.RoundTrip(r)
-		})
+		c := smallRewrites(ctx)
 		b := bucket(ctx, "rewrite", nil)
 		put(ctx, b.Object("o"), data, typed)
 		dst := via(c, b.Object("c"))
@@ -83,7 +79,7 @@ func init() {
 		defer cancel()
 		interrupted := copier("", func(uint64, uint64) { cancel() })
 		_, err := interrupted.Run(first)
-		is(err, context.Canceled)
+		assert(errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled, "%v", err)
 		assert(interrupted.RewriteToken != "", "no rewrite token")
 		var steps []uint64
 		a := must(copier(interrupted.RewriteToken, func(done, total uint64) {
@@ -92,7 +88,7 @@ func init() {
 		}).Run(ctx))
 		eq(steps, []uint64{2 * mb, 3 * mb, uint64(len(data))})
 		eq([]any{a.StorageClass, get(ctx, b.Object("c"))}, []any{"NEARLINE", data})
-	}, "Copier.maxBytesRewrittenPerCall is not exported, a custom http.RoundTripper adds the parameter")
+	}, "Copier.maxBytesRewrittenPerCall is not exported, an http.RoundTripper or gRPC interceptor adds the parameter")
 
 	feature("compose.basic", func(ctx context.Context) {
 		b := bucket(ctx, "compose", nil)
@@ -103,8 +99,8 @@ func init() {
 		c.SendCRC32C, c.CRC32C = true, crc("ab")
 		must(c.Run(ctx))
 		a := must(b.Object("c").Attrs(ctx))
-		eq([]any{get(ctx, b.Object("c")), a.ComponentCount, a.MD5, a.CRC32C, a.ContentType, a.Metadata, a.StorageClass},
-			[]any{"ab", int64(2), []byte{}, crc("ab"), "a/b", meta{"k": "v"}, "NEARLINE"})
+		eq([]any{get(ctx, b.Object("c")), a.ComponentCount, len(a.MD5), a.CRC32C, a.ContentType, a.Metadata, a.StorageClass},
+			[]any{"ab", int64(2), 0, crc("ab"), "a/b", meta{"k": "v"}, "NEARLINE"})
 		assert(hasEntity(a.ACL, storage.AllUsers), "ACL %+v", a.ACL)
 		c = b.Object("wrong").ComposerFrom(b.Object("1"), b.Object("2"))
 		c.SendCRC32C, c.CRC32C = true, crc("other")
@@ -182,15 +178,15 @@ func init() {
 	}
 	feature("hold.temporary", func(ctx context.Context) {
 		hold(ctx, "hold-t", attrsUpdate{TemporaryHold: true}, attrsUpdate{TemporaryHold: false})
-		eq(put(ctx, client.Bucket("go-hold-t").Object("p"), "x", func(w *storage.Writer) { w.TemporaryHold = true }).TemporaryHold, true)
+		eq(put(ctx, client.Bucket(prefix+"hold-t").Object("p"), "x", func(w *storage.Writer) { w.TemporaryHold = true }).TemporaryHold, true)
 	})
 	feature("hold.event_based", func(ctx context.Context) {
 		hold(ctx, "hold-e", attrsUpdate{EventBasedHold: true}, attrsUpdate{EventBasedHold: false})
-		eq(put(ctx, client.Bucket("go-hold-e").Object("p"), "x", func(w *storage.Writer) { w.EventBasedHold = true }).EventBasedHold, true)
+		eq(put(ctx, client.Bucket(prefix+"hold-e").Object("p"), "x", func(w *storage.Writer) { w.EventBasedHold = true }).EventBasedHold, true)
 	})
 
-	feature("retention.object", func(ctx context.Context) {
-		b := client.Bucket("go-retention").SetObjectRetention(true)
+	overHTTP("not supported in the gRPC client (codes.Unimplemented)", "retention.object", func(ctx context.Context) {
+		b := client.Bucket(prefix + "retention").SetObjectRetention(true)
 		check(b.Create(ctx, project, nil))
 		until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 		retention := func(mode string, t time.Time) attrsUpdate {

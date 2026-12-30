@@ -4,3 +4,11 @@ Blob\.finalized_time # reads a field the API does not have (finalizedTime instea
 Bucket\.clear_lifecyle_rules # misspelled alias of clear_lifecycle_rules
 .*\.user_project # plain accessor
 Client\.create_anonymous_client # needs the public endpoint
+GrpcClient\..* # offers nothing but the private client google.cloud._storage_v2, and connects with TLS only
+AsyncGrpcClient\.grpc_client # returns the private client google.cloud._storage_v2
+AsyncAppendableObjectWriter\.append_from_(string|stream) # not implemented in the SDK, raises NotImplementedError
+StorageControl(Async)?Client\..*(anywhere|rapid)_caches?(_path)? # caches are not implemented in the emulator
+StorageControl(Async)?Client\.update_managed_folder # can only change the configuration of caches
+StorageControl(Async)?Client\..*intelligence_.* # Storage Intelligence is not implemented in the emulator
+StorageControl(Async)?Client\.(common_|parse_).*_path # formats and parses names without a request
+StorageControl(Async)?Client\.(from_service_account_.*|get_mtls_endpoint_and_cert_source|get_transport_class|transport) # connecting with TLS, plumbing of the SDK

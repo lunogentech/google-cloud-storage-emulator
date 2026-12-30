@@ -1,6 +1,7 @@
 <?php
 // Result reporting for the client matrix, see ../PROTOCOL.md.
 
+use Google\ApiCore\ApiException;
 use Google\Cloud\Core\Exception as Gx;
 
 class NotAvailable extends Exception {}
@@ -76,12 +77,12 @@ function surface(string ...$classes): void
     }
 }
 
-/** Expects a service error with this HTTP status. */
-function raises(int $code, callable $fn): Gx\ServiceException
+/** Expects a service error with this HTTP status or gRPC code. */
+function raises(int $code, callable $fn): Gx\ServiceException|ApiException
 {
     try {
         $fn();
-    } catch (Gx\ServiceException $e) {
+    } catch (Gx\ServiceException|ApiException $e) {
         eq($e->getCode(), $code);
         return $e;
     }

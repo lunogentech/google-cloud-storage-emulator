@@ -1,8 +1,13 @@
 ^OpenObjectRequest\.set_or_clear_.* # a mock of the user gets this message; requests are built with OpenObject
 ^RequestOptions\..* # opaque, only handed to a user's mock
 ^Storage(Control)?\.from_stub$ # wraps a user's mock, sends no request
-^Storage\.write_object_(un)?buffered$ # methods of the stub trait, implemented by a user's mock
+^Storage\.(write_object_(un)?buffered|open_appendable_object_and_append|create_object_write_session)$ # methods of the stub trait, implemented by a user's mock
 ^ReadObjectResponse\.from_source$ # builds a response for a user's mock
-^StorageControl\..*_(anywhere|rapid)_caches?$ # gRPC only, and the JSON API's caches are no feature of the matrix
-^StorageControl\..*intelligence.* # Storage Intelligence: gRPC only and not in the storage JSON API
-^StorageControl\.view_object_full_context$ # Storage Intelligence as well
+^ReopenAppendableObject\.set_(routing_token|write_handle)$ # the writer keeps both private, so there is no value to pass
+^(ParallelUploadSession|WriteSegment|FinalizeSession|AbortSession|SegmentPayload)\..* # needs a session, see transfer.chunked_upload
+^ParallelUpload\.(set|with)_.* # options of a session, see transfer.chunked_upload
+^(CreateObjectWriteSession|WriteSegment|FinalizeSession|AbortSession)(Request|Response)\..* # a mock of the user gets these messages of parallel uploads
+^Segment\..* # result of a parallel upload
+^StorageControl\.get_operation$ # the emulator's operations are complete when they are returned, so nothing polls; google.longrunning.Operations is UNIMPLEMENTED
+^StorageControl\..*_(anywhere|rapid)_caches?$ # the emulator has no caches: UNIMPLEMENTED
+^StorageControl\..*intelligence.* # the emulator has no Storage Intelligence: UNIMPLEMENTED

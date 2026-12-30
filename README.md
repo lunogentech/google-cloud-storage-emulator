@@ -1,8 +1,8 @@
 # Google Cloud Storage emulator
 
 A local stand-in for Google Cloud Storage, for development and tests. It speaks the
-JSON API (v1) and the XML API, so the official client libraries work against it unmodified.
-One static Go binary without dependencies, shipped as a ~12 MB Docker image.
+JSON API (v1), the XML API and the gRPC API (v2), so the official client libraries work against it
+unmodified. One static Go binary, shipped as a ~22 MB Docker image.
 
 Not affiliated with Google. Do not expose it to untrusted networks: it accepts every request.
 
@@ -52,8 +52,8 @@ Each has an equivalent flag (`-help`). `GET /_emulator/health` reports readiness
 
 **Dart**: `STORAGE_EMULATOR_HOST` works, too.
 
-**Rust**: only uploads, downloads and signing work, the rest of the library needs gRPC. The emulator must
-run with `GCS_EMULATOR_EXTERNAL_URL` set to the same endpoint, because the library omits the port in `Host`.
+**Rust**: the emulator must run with `GCS_EMULATOR_EXTERNAL_URL` set to the same endpoint, because the
+library omits the port in `Host`. `StorageControl::builder()` takes the same two options.
 
 ```rust
 Storage::builder().with_endpoint("http://localhost:4443").with_credentials(anonymous::Builder::new().build()).build().await?
@@ -98,12 +98,32 @@ Google::Cloud::Storage.new project_id: "test-project", endpoint: "http://localho
   credentials: Google::Cloud::Storage::Credentials.new(token)
 ```
 
+### gRPC
+
+gRPC is served in plain text on the same port. The libraries have to be told so:
+
+- **Go**: set `STORAGE_EMULATOR_HOST_GRPC=localhost:4443` and use `storage.NewGRPCClient`.
+- **Java**: `StorageOptions.grpc()` with the same settings as above.
+- **C++**: `MakeGrpcClient` with `EndpointOption` `"localhost:4443"` and `UnifiedCredentialsOption` `MakeInsecureCredentials()`.
+- **Python**: `AsyncGrpcClient(credentials=AnonymousCredentials(), client_options=ClientOptions(api_endpoint="localhost:4443"))`.
+- **Rust**: nothing to do, the library uses gRPC by itself where it needs it.
+
+The separate "storage control" clients (folders, managed folders, storage layout) are gRPC only. They need
+the endpoint `localhost:4443` and a channel with insecure credentials, e.g. in Node.js:
+
+```js
+new StorageControlClient({servicePath: 'localhost', port: 4443, sslCreds: grpc.credentials.createInsecure()});
+```
+
+The setup for the other languages is in their suites in `test/matrix`.
+
 **Signed URLs** are generated offline. Most libraries hard-code `https://storage.googleapis.com` in them:
 replace scheme and host, or use the library's option for a custom host. The signature is not checked.
 
 ## Compatibility
 
-Google publishes ten client libraries. Each has a test suite covering the same 139 features:
+Google publishes ten client libraries. Each has a test suite covering the same 143 features, those with
+an HTTP and a gRPC transport one for each:
 C++, C#, Dart, Go, Java, Node.js, PHP, Python, Ruby and Rust.
 
 - [Results](test/matrix/RESULTS.md): every feature, every library, with the tested versions
@@ -112,20 +132,21 @@ C++, C#, Dart, Go, Java, Node.js, PHP, Python, Ruby and Rust.
 Supported: buckets, objects, all upload types (simple, multipart, resumable, XML multipart, POST
 forms), ranges, gzip transcoding, checksums, preconditions, versioning, soft delete, retention and holds,
 compose, copy, rewrite, move, ACLs, IAM policies, folders and managed folders, HMAC keys, batch
-requests, CORS, signed URLs, partial responses.
+requests, CORS, signed URLs, partial responses. Over gRPC also bidirectional reads and writes,
+appendable objects and the storage control API.
 
 ### Differences from the real service
 
 - **No access control.** Credentials, ACLs, IAM policies and URL signatures are accepted but not
   enforced. Expired signed URLs are rejected.
-- **No gRPC API.** Clients must use their HTTP transport, which is the default except in Rust: that
-  library does everything but uploads, downloads and signing over gRPC, so little of it works here.
-  In all libraries, the separate "storage control" client (folders) is gRPC only.
+- gRPC is served in plain text only, on the same port as HTTP. Direct connectivity does not exist.
+- Appendable objects need a bucket of the storage class `RAPID`, like in the real service. The other rules
+  of zonal buckets are not enforced: they accept holds, other storage classes and uploads over HTTP, too.
 - Stored but without effect: lifecycle rules, Pub/Sub notifications, Autoclass, logging, website
   configuration, IP filters.
 - Customer-supplied keys are checked on access, but content is not encrypted.
 - Long-running operations finish immediately.
-- `501 Not Implemented`: Anywhere Cache, Rapid Cache, bucket relocation, and XML API sub-resources
+- `501 Not Implemented` or `UNIMPLEMENTED`: Anywhere Cache, Rapid Cache, Storage Intelligence, bucket relocation, and XML API sub-resources
   such as `?acl` and `?lifecycle` (use the JSON API).
 - The Node.js `TransferManager.uploadFileInChunks` hard-codes `https://<bucket>.<host>` without a
   port, so it cannot reach an emulator on plain HTTP.
@@ -136,17 +157,24 @@ Only Docker and make are required.
 
 ```sh
 make check      # gofmt, vet, tests with the race detector
-make matrix     # official clients; one of them: test/matrix/run.sh python, an old version: python@3.1.0
+make matrix     # official clients; one of them: test/matrix/run.sh python, another version: python@VERSION
+make protos     # regenerate the gRPC code
 make discovery  # refresh the API description, then `make check` lists new methods
 ```
 
 - `internal/discovery`: Google's discovery document. It drives routing, parameter validation,
   request normalization and field masks.
 - `internal/store`: storage semantics, independent of HTTP.
-- `internal/server`: the JSON and XML dialects.
+- `internal/server`: the JSON and XML dialects. gRPC calls are translated to JSON API calls, except for
+  reads and writes, which stream.
+- `internal/gen`: gRPC code generated from Google's published protos by `make protos`.
 - `test/matrix`: the client suites, see [PROTOCOL.md](test/matrix/PROTOCOL.md). `compose.yaml` has the
   emulator and one container per language. Every run also writes JUnit XML; `.github/workflows/matrix.yml`
   runs one job per language and shows the merged matrix on the page of the run.
 
 `TestAPICoverage` fails when the discovery document has a method that is neither implemented nor
 listed as unsupported.
+
+## License
+
+[Apache License 2.0](LICENSE): use, change, fork and redistribute it freely, also commercially.

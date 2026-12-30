@@ -26,13 +26,18 @@ const (
 )
 
 var (
+	overGRPC = os.Getenv("MATRIX_TRANSPORT") == "grpc"
+	prefix   = "go-" // of bucket names
+
 	host = os.Getenv("STORAGE_EMULATOR_HOST")
 	data = string(bytes.Repeat([]byte("0123456789abcdef"), 3*mb/16)) + "tail"
 
 	client     *storage.Client // default configuration: finds the emulator by the variable, reads over the XML API
 	jsonClient *storage.Client // reads over the JSON API
 	bareClient *storage.Client // the variable has no scheme
-	saClient   *storage.Client // without the variable: explicit endpoint and service account
+	saClient   *storage.Client // without the variable: explicit endpoint and service account, always HTTP
+
+	endpointClient *storage.Client // saClient, or its gRPC counterpart without credentials (they need TLS)
 
 	sa struct {
 		Email string `json:"client_email"`
@@ -49,8 +54,21 @@ func main() {
 	check(os.Setenv("STORAGE_EMULATOR_HOST", strings.TrimPrefix(host, "http://")))
 	bareClient = must(storage.NewClient(ctx))
 	check(os.Unsetenv("STORAGE_EMULATOR_HOST"))
+	measured = measuredClients(ctx) // the gRPC variable switches metrics off
+	if overGRPC {                   // the same variables for the other transport, the tests need the last one
+		prefix = "go-grpc-"
+		endpointClient = must(connect(ctx, append(plaintext(), storage.WithDisabledClientMetrics())...))
+		check(os.Setenv("STORAGE_EMULATOR_HOST_GRPC", strings.TrimPrefix(host, "http://")))
+		bareClient = must(connect(ctx))
+		check(os.Setenv("STORAGE_EMULATOR_HOST_GRPC", host))
+		client = must(connect(ctx))
+		jsonClient = client
+	}
 	saClient = must(storage.NewClient(ctx, option.WithEndpoint(host+"/storage/v1/"), option.WithAuthCredentialsFile(option.ServiceAccount, saFile)))
 	check(os.Setenv("STORAGE_EMULATOR_HOST", host))
+	if !overGRPC {
+		endpointClient = saClient
+	}
 
 	info, _ := debug.ReadBuildInfo()
 	for _, d := range info.Deps {
@@ -64,8 +82,16 @@ func main() {
 	runAll()
 }
 
+// connect returns a client for the transport under test.
+func connect(ctx context.Context, opts ...option.ClientOption) (*storage.Client, error) {
+	if overGRPC {
+		return storage.NewGRPCClient(ctx, opts...)
+	}
+	return storage.NewClient(ctx, opts...)
+}
+
 func bucket(ctx context.Context, name string, attrs *storage.BucketAttrs) *storage.BucketHandle {
-	b := client.Bucket("go-" + name)
+	b := client.Bucket(prefix + name)
 	check(b.Create(ctx, project, attrs))
 	return b
 }
@@ -165,13 +191,4 @@ func do(method, url, body string, headers ...string) (int, http.Header, string) 
 func fault(format string, args ...any) {
 	code, _, body := do("POST", host+"/_emulator/faults", fmt.Sprintf(format, args...))
 	assert(code == 204, "fault: HTTP %d %s", code, body)
-}
-
-type transport func(*http.Request) (*http.Response, error)
-
-func (t transport) RoundTrip(r *http.Request) (*http.Response, error) { return t(r) }
-
-// intercepted returns a client whose requests pass through t.
-func intercepted(ctx context.Context, t transport, opts ...option.ClientOption) *storage.Client {
-	return must(storage.NewClient(ctx, append(opts, option.WithHTTPClient(&http.Client{Transport: t}))...))
 }

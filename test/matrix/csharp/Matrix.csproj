@@ -10,5 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Google.Cloud.Storage.V1" Version="[$(SdkVersion)]" />
+    <PackageReference Include="Google.Cloud.Storage.Control.V2" Version="[1.11.0]" />
   </ItemGroup>
 </Project>

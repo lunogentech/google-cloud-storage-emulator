@@ -8,11 +8,14 @@ import (
 	"os"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/api/googleapi"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // result is one @matrix line, see ../PROTOCOL.md.
@@ -39,6 +42,24 @@ func feature(id string, fn func(context.Context), note ...string) {
 // na declares that the SDK has no public API for the feature.
 func na(id, reason string) {
 	tests = append(tests, test{result{Feature: id, Status: "na", Reason: reason}, nil})
+}
+
+// overHTTP registers a test for the HTTP transport, with the reason why gRPC has no such feature.
+func overHTTP(reason, id string, fn func(context.Context), note ...string) {
+	if overGRPC {
+		na(id, reason)
+		return
+	}
+	feature(id, fn, note...)
+}
+
+// overGRPCOnly registers a test for the gRPC transport.
+func overGRPCOnly(id string, fn func(context.Context), note ...string) {
+	if !overGRPC {
+		na(id, "gRPC only, see go-grpc")
+		return
+	}
+	feature(id, fn, note...)
 }
 
 // blocked declares that the feature exists but cannot work with an emulator.
@@ -137,8 +158,16 @@ func assert(ok bool, format string, args ...any) {
 	}
 }
 
-// fails asserts that err is an API error with the given HTTP status.
+// The gRPC codes for an HTTP status.
+var codesFor = map[int][]codes.Code{304: {codes.Aborted}, 400: {codes.InvalidArgument}, 403: {codes.PermissionDenied}, 404: {codes.NotFound},
+	409: {codes.AlreadyExists, codes.FailedPrecondition}, 412: {codes.FailedPrecondition}, 416: {codes.OutOfRange}, 503: {codes.Unavailable}}
+
+// fails asserts that err is an API error with the given HTTP status, or the gRPC code for it.
 func fails(err error, code int) *googleapi.Error {
+	if overGRPC {
+		assert(err != nil && slices.Contains(codesFor[code], status.Code(errors.Unwrap(err))) || slices.Contains(codesFor[code], status.Code(err)), "want gRPC %v, got %v", codesFor[code], err)
+		return nil
+	}
 	var e *googleapi.Error
 	assert(errors.As(err, &e) && e.Code == code, "want HTTP %d, got %v", code, err)
 	return e

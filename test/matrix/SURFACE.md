@@ -5,14 +5,19 @@
 Found by name in the suite's sources, so this is an indication, not a proof of coverage.
 Exclusions with their reasons are in each suite's `surface-ignore.txt`.
 
+## cpp-grpc
+
+748 of 748 methods used, 195 excluded.
+
+
 ## cpp
 
-643 of 643 methods used, 131 excluded.
+748 of 748 methods used, 195 excluded.
 
 
 ## csharp
 
-436 of 436 methods used, 0 excluded.
+472 of 472 methods used, 70 excluded.
 
 
 ## dart
@@ -24,29 +29,44 @@ Exclusions with their reasons are in each suite's `surface-ignore.txt`.
 - `ObjectAccessControl.entityId`
 - `Owner.entityId`
 
+## go-grpc
+
+189 of 189 methods used, 83 excluded.
+
+
 ## go
 
-136 of 136 methods used, 29 excluded.
+189 of 189 methods used, 83 excluded.
+
+
+## java-grpc
+
+1563 of 1563 methods used, 223 excluded.
 
 
 ## java
 
-1412 of 1412 methods used, 107 excluded.
+1563 of 1563 methods used, 223 excluded.
 
 
 ## node
 
-143 of 143 methods used, 10 excluded.
+179 of 179 methods used, 105 excluded.
 
 
 ## php
 
-124 of 124 methods used, 47 excluded.
+149 of 149 methods used, 85 excluded.
+
+
+## python-grpc
+
+58 of 58 methods used, 122 excluded.
 
 
 ## python
 
-201 of 215 methods used, 27 excluded.
+202 of 215 methods used, 27 excluded.
 
 - `ACL.get_entity`
 - `Batch.USER_AGENT`
@@ -60,15 +80,14 @@ Exclusions with their reasons are in each suite's `surface-ignore.txt`.
 - `Blob.download_to_file`
 - `Client.from_service_account_info`
 - `Client.from_service_account_json`
-- `_ACLEntity.grant`
 - `_ACLEntity.revoke`
 
 ## ruby
 
-382 of 382 methods used, 59 excluded.
+408 of 408 methods used, 91 excluded.
 
 
 ## rust
 
-173 of 173 methods used, 43 excluded.
+215 of 215 methods used, 95 excluded.
 

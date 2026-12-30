@@ -1,4 +1,4 @@
-# google-cloud-storage (Ruby) against the emulator.
+# google-cloud-storage and google-cloud-storage-control (Ruby) against the emulator.
 require "base64"
 require "digest"
 require "net/http"
@@ -8,6 +8,7 @@ require "stringio"
 require "tmpdir"
 require "zlib"
 require "google/cloud/storage"
+require "google/cloud/storage/control"
 require_relative "harness"
 
 Storage = Google::Cloud::Storage
@@ -33,6 +34,10 @@ def connect(**options)
 end
 
 GCS = connect
+CONTROL = Storage::Control.storage_control do |c|
+  c.endpoint = HOST.delete_prefix "http://"
+  c.credentials = :this_channel_is_insecure
+end
 
 def bucket(name, **options, &) = GCS.create_bucket("ruby-#{name}", **options, &)
 def fresh(bucket) = GCS.bucket(bucket.name)
@@ -677,6 +682,8 @@ feature "object.contexts" do
   got = b.file("o").contexts.custom
   eq got.transform_values(&:value), { "dept" => "hr", "tier" => "1" }
   ok got["dept"].create_time && got["dept"].update_time, "createTime and updateTime"
+  full = CONTROL.view_object_full_context name: CONTROL.object_path(project: "_", bucket: b.name, object: "o"), context_key: "dept"
+  eq [full.type, full.key, full.value, full.create_time.nil?], [:CUSTOM, "dept", "hr", false]
   o.update { |f| f.contexts = contexts dept: "it", tier: nil }
   eq b.file("o").contexts.custom.transform_values(&:value), { "dept" => "it" }
   o.contexts = nil
@@ -754,9 +761,9 @@ end
 
 na "list.fields", "no fields option in Bucket#files"
 
-feature "list.folders_as_prefixes", note: "the folder is created with a plain HTTP call" do
+feature "list.folders_as_prefixes" do
   b = hns "ls-folders"
-  eq status("POST", "#{HOST}/storage/v1/b/#{b.name}/folders", '{"name":"empty/"}', { "Content-Type" => "application/json" }), 200
+  CONTROL.create_folder parent: CONTROL.bucket_path(project: "_", bucket: b.name), folder_id: "empty/"
   list = b.files delimiter: "/", include_folders_as_prefixes: true
   eq [names(list), list.prefixes], [[], ["empty/"]]
 end
@@ -1259,10 +1266,96 @@ na "transfer.chunked_download", "no parallel ranged download in the gem"
 
 # ---- folders ----
 
-# They are in the separate google-cloud-storage-control gem. Its REST transport has no managed folders and sends the
-# other calls to /v2/projects/_/buckets/..., which the real service takes for a bucket named "v2" (InvalidBucketName).
-%w[folder.crud folder.rename managed_folder.crud].each do |name|
-  feature(name) { raise Blocked, "grpc: google-cloud-storage-control works over gRPC only; Cloud Storage does not serve the paths of its REST transport" }
+feature "folder.crud" do
+  b = hns "folders"
+  parent = CONTROL.bucket_path project: "_", bucket: b.name
+  path = ->(id) { CONTROL.folder_path project: "_", bucket: b.name, folder: id }
+  list = ->(**options) { names CONTROL.list_folders(parent: parent, **options) }
+  f = CONTROL.create_folder parent: parent, folder_id: "a/"
+  eq [f.name, f.metageneration, f.create_time.nil?], ["projects/_/buckets/ruby-folders/folders/a/", 1, false]
+  raises(Conflict) { CONTROL.create_folder parent: parent, folder_id: "a/" }
+  raises(Google::Cloud::Error) { CONTROL.create_folder parent: parent, folder_id: "b/c/" }
+  CONTROL.create_folder parent: parent, folder_id: "b/c/", recursive: true
+  eq CONTROL.get_folder(name: path["b/c/"], if_metageneration_match: 1).name, path["b/c/"]
+  raises(Precondition) { CONTROL.get_folder name: path["b/c/"], if_metageneration_match: 9 }
+  raises(Google::Cloud::AbortedError) { CONTROL.get_folder name: path["b/c/"], if_metageneration_not_match: 1 }
+
+  eq list[page_size: 1], %w[a/ b/ b/c/].map(&path)
+  eq list[prefix: "b/"], %w[b/ b/c/].map(&path)
+  eq list[delimiter: "/"], %w[a/ b/].map(&path)
+  eq list[lexicographic_start: "b/", lexicographic_end: "b/c/"], [path["b/"]]
+  pages = CONTROL.list_folders(parent: parent, page_size: 2).each_page
+  eq pages.map { |page| names page }, [%w[a/ b/].map(&path), [path["b/c/"]]]
+
+  raises(Precondition) { CONTROL.delete_folder name: path["b/"] }
+  CONTROL.delete_folder name: path["a/"]
+  raises(NotFound) { CONTROL.get_folder name: path["a/"] }
+  put b, "b/c/o"
+  op = CONTROL.delete_folder_recursive name: path["b/"]
+  op.wait_until_done!
+  eq [op.response?, list[], names(b.files)], [true, [], []]
+end
+
+feature "folder.rename" do
+  b = hns "rename"
+  path = ->(id) { CONTROL.folder_path project: "_", bucket: b.name, folder: id }
+  CONTROL.create_folder parent: CONTROL.bucket_path(project: "_", bucket: b.name), folder_id: "old/"
+  put b, "old/x"
+  op = CONTROL.rename_folder name: path["old/"], destination_folder_id: "new/"
+  op.wait_until_done!
+  eq [op.response?, op.response.name], [true, path["new/"]]
+  eq [op.metadata.source_folder_id, op.metadata.destination_folder_id], ["old/", "new/"]
+  eq [names(b.files), read(b.file("new/x"))], [["new/x"], "data"]
+  raises(NotFound) { CONTROL.get_folder name: path["old/"] }
+
+  # The operation can be looked up again by its name.
+  again = CONTROL.operations_client.get_operation name: op.name
+  eq [again.done?, again.response.name], [true, path["new/"]]
+end
+
+feature "managed_folder.crud" do
+  b = bucket("managed") { |u| u.uniform_bucket_level_access = true }
+  parent = CONTROL.bucket_path project: "_", bucket: b.name
+  path = ->(id) { CONTROL.managed_folder_path project: "_", bucket: b.name, managed_folder: id }
+  name = path["a/"]
+  f = CONTROL.create_managed_folder parent: parent, managed_folder_id: "a/"
+  eq [f.name, f.metageneration, f.create_time.nil?], ["projects/_/buckets/ruby-managed/managedFolders/a/", 1, false]
+  raises(Conflict) { CONTROL.create_managed_folder parent: parent, managed_folder_id: "a/" }
+  CONTROL.create_managed_folder parent: parent, managed_folder_id: "b/"
+  eq CONTROL.get_managed_folder(name: name).name, name
+  eq names(CONTROL.list_managed_folders(parent: parent, page_size: 1)), %w[a/ b/].map(&path)
+  eq names(CONTROL.list_managed_folders(parent: parent, prefix: "b")), [path["b/"]]
+
+  policy = CONTROL.get_iam_policy resource: name
+  policy.bindings << Google::Iam::V1::Binding.new(role: "roles/storage.objectViewer", members: ["allUsers"])
+  CONTROL.set_iam_policy resource: name, policy: policy
+  eq CONTROL.get_iam_policy(resource: name).bindings.map { |x| [x.role, x.members.to_a] }, [["roles/storage.objectViewer", ["allUsers"]]]
+  eq CONTROL.test_iam_permissions(resource: name, permissions: ["storage.objects.get"]).permissions.to_a, ["storage.objects.get"]
+  cache = { policies: { "us-central1-a" => { rapid_cache_id: "us-central1-a", ingest_on_write: :INGEST_ON_WRITE_ENABLED } } }
+  CONTROL.update_managed_folder managed_folder: { name: name, rapid_cache_config: cache }, update_mask: { paths: ["rapid_cache_config"] }
+  eq CONTROL.get_managed_folder(name: name).rapid_cache_config.to_h, cache
+
+  put b, "a/x"
+  raises(Precondition) { CONTROL.delete_managed_folder name: name }
+  CONTROL.delete_managed_folder name: name, allow_non_empty: true
+  raises(NotFound) { CONTROL.get_managed_folder name: name }
+  eq names(b.files), ["a/x"]
+end
+
+feature "folder.storage_layout" do
+  layout = lambda do |bucket|
+    l = CONTROL.get_storage_layout name: CONTROL.storage_layout_path(project: "_", bucket: bucket)
+    [l.name, l.location, l.location_type, l.hierarchical_namespace&.enabled || false]
+  end
+  bucket("layout", location: "EUROPE-WEST1", hierarchical_namespace: { enabled: true }) { |u| u.uniform_bucket_level_access = true }
+  bucket "layout-flat"
+  eq layout["ruby-layout"], ["projects/_/buckets/ruby-layout/storageLayout", "EUROPE-WEST1", "region", true]
+  eq layout["ruby-layout-flat"], ["projects/_/buckets/ruby-layout-flat/storageLayout", "US", "multi-region", false]
+  raises(NotFound) { layout["ruby-nope"] }
+end
+
+%w[append.upload append.takeover read.multi_range].each do |name|
+  na name, "no gRPC transport in google-cloud-storage, and google-cloud-storage-control has no object methods"
 end
 
 # ---- client behaviour ----
@@ -1290,7 +1383,7 @@ end
 feature "client.retry" do
   b = bucket "retry"
   put b, "retry-me"
-  fault method: "GET", path: "retry-me", status: 503, times: 2
+  fault method: "GET", path: "ruby-retry/o/retry-me", status: 503, times: 2
   eq b.file("retry-me").size, 4
   fault method: "POST", path: "name=retry-upload", status: 503, times: 2
   eq put(b, "retry-upload", if_generation_match: 0).size, 4 # writes are only retried with a precondition
@@ -1322,7 +1415,7 @@ feature "client.retry_download", note: "tested with a connection reset; Net::HTT
   proxied = connect(endpoint: resetting_proxy(requests = [], after: MB)).bucket(b.name, skip_lookup: true).file("broken", skip_lookup: true)
   eq read(proxied), DATA
   eq [requests.size, requests[1].match?(/^Range: bytes=[1-9]\d+-\r$/)], [2, true]
-  fault method: "GET", path: "/broken", truncate: MB
+  fault method: "GET", path: "ruby-retry-down/o/broken", truncate: MB
   raises(Storage::FileVerificationError) { o.download }
 end
 
@@ -1337,5 +1430,5 @@ surface Storage, Storage::Project, Storage::Bucket, Storage::Bucket::Updater, St
         Storage::Bucket::Cors, Storage::Bucket::Cors::Rule, Storage::Bucket::Lifecycle, Storage::Bucket::Lifecycle::Rule,
         Storage::File, Storage::File::Updater, Storage::File::List, Storage::File::Acl, Storage::Policy, Storage::PolicyV1, Storage::PolicyV3,
         Storage::Policy::Bindings, Storage::Policy::Binding, Storage::Policy::Condition, Storage::HmacKey, Storage::HmacKey::List,
-        Storage::Notification, Storage::PostObject
+        Storage::Notification, Storage::PostObject, Storage::Control, Storage::Control::V2::StorageControl::Client, Storage::Control::V2::StorageControl::Paths
 run_all

@@ -1,23 +1,25 @@
 //! Uploads, downloads, URL signing and client behaviour: everything `client::Storage` does over HTTP.
-use crate::harness::{R, Suite, status};
+use crate::common::*;
+use crate::harness::{R, Suite, code, status};
 use bytes::Bytes;
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use futures::StreamExt;
-use google_cloud_auth::credentials::{anonymous, service_account};
+use google_cloud_auth::credentials::service_account;
 use google_cloud_auth::signer::Signer;
-use google_cloud_gax::error::rpc::StatusDetails;
+use google_cloud_gax::error::rpc::{Code, StatusDetails};
 use google_cloud_gax::exponential_backoff::{ExponentialBackoff, ExponentialBackoffBuilder};
+use google_cloud_gax::options::RequestOptionsBuilder;
 use google_cloud_gax::retry_policy::{NeverRetry, RetryPolicyExt};
 use google_cloud_gax::retry_throttler::CircuitBreaker;
 use google_cloud_storage::Error;
-use google_cloud_storage::builder::storage::{ClientBuilder, PostPolicyV4Builder, SignedUrlBuilder};
+use google_cloud_storage::builder::storage::{PostPolicyV4Builder, SignedUrlBuilder};
 use google_cloud_storage::client::Storage;
 use google_cloud_storage::error::KeyAes256Error;
 use google_cloud_storage::http::Method;
-use google_cloud_storage::model::object::Retention;
-use google_cloud_storage::model::{ObjectAccessControl, ObjectContexts, ObjectCustomContextPayload};
+use google_cloud_storage::model::bucket::{Billing, Versioning};
+use google_cloud_storage::model::object::{Retention, retention::Mode};
+use google_cloud_storage::model::{Bucket, ObjectAccessControl, ObjectContexts, ObjectCustomContextPayload};
 use google_cloud_storage::model_ext::{KeyAes256, ReadRange};
-use google_cloud_storage::read_object::ReadObjectResponse;
 use google_cloud_storage::read_resume_policy::{AlwaysResume, LimitedAttemptCount, NeverResume, ReadResumePolicy, ReadResumePolicyExt, Recommended, ResumeQuery, ResumeResult};
 use google_cloud_storage::retry_policy::RetryableErrors;
 use google_cloud_storage::signed_url::UrlStyle;
@@ -29,96 +31,17 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use tokio::net::{TcpListener, TcpStream};
 
-const MB: usize = 1 << 20;
 const QUANTUM: usize = 256 * 1024;
-const KMS: &str = "projects/p/locations/us/keyRings/r/cryptoKeys/k";
 const EMAIL: &str = "matrix@matrix-project.iam.gserviceaccount.com";
-pub static HOST: LazyLock<String> = LazyLock::new(|| std::env::var("STORAGE_EMULATOR_HOST").unwrap());
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
-static DATA: LazyLock<Bytes> = LazyLock::new(|| (0..3 * MB).map(|i| i as u8).chain(*b"tail").collect::<Vec<_>>().into());
-
-// ---- plain HTTP, for set-up and for reading back what the SDK cannot ----
-
-async fn http(method: &str, url: &str, headers: &[(&str, &str)], body: impl Into<reqwest::Body>) -> R<reqwest::Response> {
-    let request = HTTP.request(method.parse()?, url).body(body);
-    Ok(headers.iter().fold(request, |r, (k, v)| r.header(*k, *v)).send().await?)
-}
-
-async fn api(method: &str, path: &str, body: Value) -> R<Value> {
-    let r = http(method, &format!("{}{path}", *HOST), &[("content-type", "application/json")], body.to_string()).await?;
-    let (code, text) = (r.status(), r.text().await?);
-    if !code.is_success() {
-        return Err(format!("{method} {path}: {code} {text}").into());
-    }
-    Ok(serde_json::from_str(&text).unwrap_or_default())
-}
-
-/// Creates a bucket and returns the name the SDK wants.
-async fn bucket(name: &str, config: Value) -> R<String> {
-    let mut body = json!({"name": format!("rust-{name}")});
-    body.as_object_mut().unwrap().extend(config.as_object().cloned().unwrap_or_default());
-    api("POST", "/storage/v1/b?project=rust-project&enableObjectRetention=true", body).await?;
-    Ok(format!("projects/_/buckets/rust-{name}"))
-}
-
-/// The object's metadata as the API reports it.
-async fn meta(bucket: &str, object: &str) -> R<Value> {
-    let id = bucket.rsplit('/').next().unwrap();
-    api("GET", &format!("/storage/v1/b/{id}/o/{object}?projection=full"), Value::Null).await
-}
-
-async fn fault(fault: Value) -> R {
-    api("POST", "/_emulator/faults", fault).await.map(drop)
-}
-
-// ---- helpers around the SDK ----
-
-/// Forwards port 80 to the emulator. The SDK leaves the port out of its Host header (gax-internal's
-/// host.rs) and refuses the session URI if that lacks the endpoint's port, so its resumable uploads
-/// need an emulator on the default port, or one with GCS_EMULATOR_EXTERNAL_URL.
-async fn forward_port_80() -> R {
-    let listener = TcpListener::bind("127.0.0.1:80").await?;
-    let target = HOST.strip_prefix("http://").unwrap();
-    tokio::spawn(async move {
-        while let Ok((mut inbound, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                let mut outbound = TcpStream::connect(target).await?;
-                tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await
-            });
-        }
-    });
-    Ok(())
-}
 
 const PORT: &str = "through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it";
-
-fn builder() -> ClientBuilder {
-    Storage::builder().with_endpoint("http://127.0.0.1").with_credentials(anonymous::Builder::new().build())
-}
 
 fn quick() -> ExponentialBackoff {
     let ms = Duration::from_millis;
     ExponentialBackoffBuilder::new().with_initial_delay(ms(10)).with_maximum_delay(ms(50)).with_scaling(2.0).clamp()
-}
-
-async fn all(mut r: ReadObjectResponse) -> google_cloud_storage::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    while let Some(chunk) = r.next().await.transpose()? {
-        out.extend_from_slice(&chunk);
-    }
-    Ok(out)
-}
-
-async fn put(c: &Storage, bucket: &str, object: &str, data: &'static str) -> R<google_cloud_storage::model::Object> {
-    Ok(c.write_object(bucket, object, data).send_buffered().await?)
-}
-
-async fn get(c: &Storage, bucket: &str, object: &str) -> R<Vec<u8>> {
-    Ok(all(c.read_object(bucket, object).send().await?).await?)
 }
 
 fn gz(data: &[u8]) -> Bytes {
@@ -169,9 +92,8 @@ impl ReadResumePolicy for Counting {
     }
 }
 
-pub async fn register(s: &mut Suite) -> R {
-    forward_port_80().await?;
-    let client = builder().build().await?;
+pub fn register(s: &mut Suite) -> R {
+    let client = storage().clone();
     uploads(s, client.clone());
     downloads(s, client.clone());
     encryption(s, client.clone());
@@ -191,7 +113,7 @@ macro_rules! test {
 
 fn uploads(s: &mut Suite, c: Storage) {
     test!(s, c, "upload.bytes", {
-        let b = bucket("up", json!({})).await?;
+        let b = bucket("up", Bucket::new()).await?;
         let o = c.write_object(&b, "o", "hello").compute_md5().send_buffered().await?;
         let sums = o.checksums.clone().unwrap();
         assert_eq!((o.size, sums.crc32c, &sums.md5_hash[..]), (5, Some(crc32c::crc32c(b"hello")), &md5::compute(b"hello")[..]));
@@ -205,23 +127,24 @@ fn uploads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "upload.empty", PORT, {
-        let b = bucket("up-empty", json!({})).await?;
+        let b = bucket("up-empty", Bucket::new()).await?;
         assert_eq!(put(&c, &b, "o", "").await?.size, 0);
         assert_eq!(get(&c, &b, "o").await?, b"");
         let resumable = || c.write_object(&b, "r", "").with_resumable_upload_threshold(0_usize);
         assert_eq!((resumable().send_unbuffered().await?.size, resumable().send_buffered().await?.size), (0, 0));
     });
 
-    test!(s, c, "upload.text_unicode", "listed with plain HTTP", {
-        let b = bucket("up-unicode", json!({})).await?;
+    test!(s, c, "upload.text_unicode", {
+        let b = bucket("up-unicode", Bucket::new()).await?;
         let n = "dir/ű név+100%?#&=日本.txt";
         assert_eq!(put(&c, &b, n, "szöveg").await?.name, n);
         assert_eq!(get(&c, &b, n).await?, "szöveg".as_bytes());
-        assert_eq!(api("GET", "/storage/v1/b/rust-up-unicode/o", Value::Null).await?["items"][0]["name"], n);
+        assert_eq!(stat(&b, n).await?.name, n);
+        assert_eq!(collect(control().list_objects().set_parent(&b).by_item()).await?[0].name, n);
     });
 
     test!(s, c, "upload.file", PORT, {
-        let b = bucket("up-file", json!({})).await?;
+        let b = bucket("up-file", Bucket::new()).await?;
         let path = std::env::temp_dir().join("up-file");
         tokio::fs::write(&path, &*DATA).await?;
         let file = async || tokio::fs::File::open(&path).await;
@@ -234,7 +157,7 @@ fn uploads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "upload.stream", PORT, {
-        let b = bucket("up-stream", json!({})).await?;
+        let b = bucket("up-stream", Bucket::new()).await?;
         c.write_object(&b, "o", pieces()).set_content_type("a/b").send_buffered().await?;
         c.write_object::<_, _, _, Pieces>(&b, "u", Payload::from_stream(pieces())).send_unbuffered().await?;
         c.write_object(&b, "sized", Pieces { sized: true, ..pieces() }).send_unbuffered().await?;
@@ -244,7 +167,7 @@ fn uploads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "upload.resumable_chunked", PORT, {
-        let b = bucket("up-chunked", json!({})).await?;
+        let b = bucket("up-chunked", Bucket::new()).await?;
         let small = builder().with_resumable_upload_threshold(MB).with_resumable_upload_buffer_size(QUANTUM).build().await?;
         // The size is known from the start, or only with the last chunk.
         small.write_object(&b, "known", DATA.clone()).send_buffered().await?;
@@ -255,7 +178,7 @@ fn uploads(s: &mut Suite, c: Storage) {
     s.na("upload.session_uri", "WriteObject keeps the session URI private");
 
     test!(s, c, "upload.metadata", format!("{PORT}; the retention mode is given as a string, since the SDK's enum is sent as UNLOCKED and the API documents Unlocked"), {
-        let b = bucket("up-meta", json!({})).await?;
+        let b = create("up-meta", Bucket::new()).set_enable_object_retention(true).send().await?.name;
         let hour = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs() as i64 + 3600;
         let (when, until) = (Timestamp::new(1_714_979_289, 0)?, Timestamp::new(hour, 0)?);
         for threshold in [16 * MB, 0] {
@@ -271,35 +194,36 @@ fn uploads(s: &mut Suite, c: Storage) {
             assert_eq!(o.metadata, HashMap::from([("k".into(), "v".into())]));
             assert_eq!((o.event_based_hold, o.temporary_hold), (Some(true), true));
             assert_eq!(o.contexts.unwrap().custom["dept"].value, "hr");
-            let acl = meta(&b, &o.name).await?["acl"].clone();
-            assert!(acl.as_array().unwrap().iter().any(|a| a["entity"] == "allUsers"), "{acl}");
+            let acl = stat(&b, &o.name).await?.acl;
+            assert!(acl.iter().any(|a| a.entity == "allUsers" && a.role == "READER"), "{acl:?}");
         }
-        // The SDK returns only the time.
+        // An upload returns only the time.
         let keep = Retention::new().set_mode("Unlocked").set_retain_until_time(until);
         let o = c.write_object(&b, "kept", "x").set_retention(keep).send_buffered().await?;
-        assert_eq!((o.retention_expire_time, &meta(&b, "kept").await?["retention"]["mode"]), (Some(until), &json!("Unlocked")));
+        assert_eq!(o.retention_expire_time, Some(until));
+        assert_eq!(stat(&b, "kept").await?.retention, Some(Retention::new().set_mode(Mode::Unlocked).set_retain_until_time(until)));
     });
 
     test!(s, c, "upload.storage_class", {
-        let b = bucket("up-class", json!({})).await?;
+        let b = bucket("up-class", Bucket::new()).await?;
         assert_eq!(c.write_object(&b, "o", "x").set_storage_class("COLDLINE").send_buffered().await?.storage_class, "COLDLINE");
         assert_eq!(c.read_object(&b, "o").send().await?.object().storage_class, "COLDLINE");
     });
 
-    test!(s, c, "upload.predefined_acl", "the ACL is read with plain HTTP", {
-        let b = bucket("up-acl", json!({})).await?;
+    test!(s, c, "upload.predefined_acl", {
+        let b = bucket("up-acl", Bucket::new()).await?;
         c.write_object(&b, "o", "x").set_predefined_acl("publicRead").send_buffered().await?;
-        let acl = meta(&b, "o").await?["acl"].clone();
-        assert!(acl.as_array().unwrap().iter().any(|a| a["entity"] == "allUsers" && a["role"] == "READER"), "{acl}");
+        let acl = stat(&b, "o").await?.acl;
+        assert!(acl.iter().any(|a| a.entity == "allUsers" && a.role == "READER"), "{acl:?}");
     });
 
     test!(s, c, "upload.kms", {
-        let b = bucket("up-kms", json!({})).await?;
+        let b = bucket("up-kms", Bucket::new()).await?;
         assert!(c.write_object(&b, "o", "x").set_kms_key(KMS).send_buffered().await?.kms_key.starts_with(KMS));
     });
 
     test!(s, c, "upload.checksum_ok", PORT, {
-        let b = bucket("up-sum", json!({})).await?;
+        let b = bucket("up-sum", Bucket::new()).await?;
         let (crc, sum) = (crc32c::crc32c(&DATA), md5::compute(&*DATA).0);
         for threshold in [16 * MB, MB] {
             let w = |o: &str| c.write_object(&b, o, DATA.clone()).with_resumable_upload_threshold(threshold);
@@ -315,7 +239,7 @@ fn uploads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "upload.checksum_mismatch", PORT, {
-        let b = bucket("up-badsum", json!({})).await?;
+        let b = bucket("up-badsum", Bucket::new()).await?;
         for threshold in [16 * MB, 0] {
             let w = || c.write_object(&b, "o", "x").with_resumable_upload_threshold(threshold);
             status(w().with_known_crc32c(1_u32).send_buffered().await, 400);
@@ -325,7 +249,7 @@ fn uploads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "upload.precondition_create", PORT, {
-        let b = bucket("up-create", json!({})).await?;
+        let b = bucket("up-create", Bucket::new()).await?;
         let w = || c.write_object(&b, "o", "x").set_if_generation_match(0);
         w().send_buffered().await?;
         status(w().send_buffered().await, 412);
@@ -333,7 +257,7 @@ fn uploads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "upload.precondition_overwrite", {
-        let b = bucket("up-cas", json!({})).await?;
+        let b = bucket("up-cas", Bucket::new()).await?;
         let old = put(&c, &b, "o", "1").await?.generation;
         let w = || c.write_object(&b, "o", "2");
         w().set_if_generation_match(old).set_if_metageneration_match(1).send_buffered().await?;
@@ -346,13 +270,13 @@ fn uploads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "upload.gzip", "no compression option; compressed by the test", {
-        let b = bucket("up-gzip", json!({})).await?;
+        let b = bucket("up-gzip", Bucket::new()).await?;
         let o = c.write_object(&b, "o", gz(&DATA)).set_content_encoding("gzip").set_content_type("text/plain").send_buffered().await?;
         assert!(o.content_encoding == "gzip" && o.size < DATA.len() as i64, "{o:?}");
     });
 
     test!(s, c, "upload.overwrite", {
-        let b = bucket("up-over", json!({})).await?;
+        let b = bucket("up-over", Bucket::new()).await?;
         let first = put(&c, &b, "o", "1").await?.generation;
         assert!(put(&c, &b, "o", "2").await?.generation > first);
         assert_eq!(get(&c, &b, "o").await?, b"2");
@@ -361,14 +285,14 @@ fn uploads(s: &mut Suite, c: Storage) {
 
 fn downloads(s: &mut Suite, c: Storage) {
     test!(s, c, "download.bytes", {
-        let b = bucket("down", json!({})).await?;
+        let b = bucket("down", Bucket::new()).await?;
         c.write_object(&b, "o", DATA.clone()).send_buffered().await?;
         assert!(get(&c, &b, "o").await? == *DATA);
     });
     s.na("download.file", "ReadObjectResponse has next() and into_stream(), no file target");
 
     test!(s, c, "download.stream", {
-        let b = bucket("down-stream", json!({})).await?;
+        let b = bucket("down-stream", Bucket::new()).await?;
         c.write_object(&b, "o", DATA.clone()).set_metadata([("k", "v")]).set_content_language("hu").send_buffered().await?;
         let mut r = c.read_object(&b, "o").send().await?;
         let o = r.object();
@@ -383,7 +307,7 @@ fn downloads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "download.range", {
-        let b = bucket("down-range", json!({})).await?;
+        let b = bucket("down-range", Bucket::new()).await?;
         put(&c, &b, "o", "0123456789").await?;
         let ranges = [(ReadRange::segment(2, 3), "234"), (ReadRange::offset(7), "789"), (ReadRange::head(2), "01"), (ReadRange::all(), "0123456789")];
         for (range, want) in ranges {
@@ -393,13 +317,13 @@ fn downloads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "download.suffix", {
-        let b = bucket("down-suffix", json!({})).await?;
+        let b = bucket("down-suffix", Bucket::new()).await?;
         put(&c, &b, "o", "0123456789").await?;
         assert_eq!(all(c.read_object(&b, "o").set_read_range(ReadRange::tail(3)).send().await?).await?, b"789");
     });
 
     test!(s, c, "download.generation", {
-        let b = bucket("down-gen", json!({"versioning": {"enabled": true}})).await?;
+        let b = bucket("down-gen", Bucket::new().set_versioning(Versioning::new().set_enabled(true))).await?;
         let old = put(&c, &b, "o", "old").await?.generation;
         put(&c, &b, "o", "new").await?;
         let r = c.read_object(&b, "o").set_generation(old).send().await?;
@@ -407,13 +331,13 @@ fn downloads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "download.gzip_transcoded", "not the default, needs with_automatic_decompression(true)", {
-        let b = bucket("down-gz", json!({})).await?;
+        let b = bucket("down-gz", Bucket::new()).await?;
         c.write_object(&b, "o", gz(&DATA)).set_content_encoding("gzip").send_buffered().await?;
         assert!(all(c.read_object(&b, "o").with_automatic_decompression(true).send().await?).await? == *DATA);
     });
 
     test!(s, c, "download.gzip_raw", "the stored bytes are the default", {
-        let b = bucket("down-gzraw", json!({})).await?;
+        let b = bucket("down-gzraw", Bucket::new()).await?;
         let raw = gz(&DATA);
         c.write_object(&b, "o", raw.clone()).set_content_encoding("gzip").send_buffered().await?;
         let r = c.read_object(&b, "o").compute_md5().send().await?;
@@ -425,7 +349,7 @@ fn downloads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "download.checksum", {
-        let b = bucket("down-sum", json!({})).await?;
+        let b = bucket("down-sum", Bucket::new()).await?;
         c.write_object(&b, "o", DATA.clone()).send_buffered().await?;
         let r = c.read_object(&b, "o").compute_md5().compute_crc32c(true).send().await?;
         let sums = r.object().checksums.unwrap();
@@ -435,7 +359,7 @@ fn downloads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "download.precondition", {
-        let b = bucket("down-cond", json!({})).await?;
+        let b = bucket("down-cond", Bucket::new()).await?;
         let g = put(&c, &b, "o", "x").await?.generation;
         let r = || c.read_object(&b, "o");
         assert_eq!(all(r().set_if_generation_match(g).set_if_metageneration_match(1).send().await?).await?, b"x");
@@ -447,7 +371,7 @@ fn downloads(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "download.missing", {
-        let b = bucket("down-missing", json!({})).await?;
+        let b = bucket("down-missing", Bucket::new()).await?;
         status(c.read_object(&b, "o").send().await, 404);
     });
 }
@@ -458,7 +382,7 @@ fn encryption(s: &mut Suite, c: Storage) {
     let k = key.clone();
     test!(s, c, "csek.roundtrip", {
         assert!(matches!(KeyAes256::new(b"short"), Err(KeyAes256Error::InvalidLength)));
-        let b = bucket("csek", json!({})).await?;
+        let b = bucket("csek", Bucket::new()).await?;
         let o = c.write_object(&b, "o", "secret").set_key(k.clone()).send_buffered().await?;
         let e = o.customer_encryption.unwrap();
         assert_eq!((&*e.encryption_algorithm, &e.key_sha256_bytes[..]), ("AES256", &Sha256::digest([b'k'; 32])[..]));
@@ -467,14 +391,14 @@ fn encryption(s: &mut Suite, c: Storage) {
 
     let k = key.clone();
     test!(s, c, "csek.wrong_key", {
-        let b = bucket("csek-wrong", json!({})).await?;
+        let b = bucket("csek-wrong", Bucket::new()).await?;
         c.write_object(&b, "o", "secret").set_key(k).send_buffered().await?;
         status(c.read_object(&b, "o").send().await, 400);
         status(c.read_object(&b, "o").set_key(other).send().await, 400);
     });
 
     test!(s, c, "csek.resumable", PORT, {
-        let b = bucket("csek-res", json!({})).await?;
+        let b = bucket("csek-res", Bucket::new()).await?;
         let w = || c.write_object(&b, "o", DATA.clone()).set_key(key.clone()).with_resumable_upload_threshold(MB).with_resumable_upload_buffer_size(QUANTUM);
         for unbuffered in [false, true] {
             let o = if unbuffered { w().send_unbuffered().await? } else { w().send_buffered().await? };
@@ -493,7 +417,7 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 
     let k = signer.clone();
     test!(s, c, "signed.v4_get", {
-        let b = bucket("sig", json!({})).await?;
+        let b = bucket("sig", Bucket::new()).await?;
         put(&c, &b, "a b+é", "data").await?;
         assert_eq!(http("GET", &url(&b, "a b+é").sign_with(&k).await?, &[], "").await?.text().await?, "data");
         let list = SignedUrlBuilder::for_bucket(&b).with_endpoint(HOST.as_str()).with_client_email(EMAIL).sign_with(&k).await?;
@@ -502,7 +426,7 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 
     let k = signer.clone();
     test!(s, c, "signed.v4_put", {
-        let b = bucket("sig-put", json!({})).await?;
+        let b = bucket("sig-put", Bucket::new()).await?;
         let u = url(&b, "o").with_method(Method::PUT).with_header("Content-Type", "a/b").sign_with(&k).await?;
         assert_eq!(http("PUT", &u, &[("content-type", "a/b")], "x").await?.status(), 200);
         assert_eq!(c.read_object(&b, "o").send().await?.object().content_type, "a/b");
@@ -510,7 +434,7 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 
     let k = signer.clone();
     test!(s, c, "signed.v4_headers_query", {
-        let b = bucket("sig-hdr", json!({})).await?;
+        let b = bucket("sig-hdr", Bucket::new()).await?;
         let u = url(&b, "o").with_method(Method::PUT).with_header("x-goog-meta-k", "v").sign_with(&k).await?;
         assert_eq!(http("PUT", &u, &[("x-goog-meta-k", "v")], "x").await?.status(), 200);
         assert_eq!(c.read_object(&b, "o").send().await?.object().metadata["k"], "v");
@@ -521,7 +445,7 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 
     let k = signer.clone();
     test!(s, c, "signed.v4_resumable", {
-        let b = bucket("sig-res", json!({})).await?;
+        let b = bucket("sig-res", Bucket::new()).await?;
         let u = url(&b, "o").with_method(Method::POST).with_header("x-goog-resumable", "start").sign_with(&k).await?;
         let r = http("POST", &u, &[("x-goog-resumable", "start")], "").await?;
         assert_eq!(r.status(), 201);
@@ -531,7 +455,7 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 
     let k = signer.clone();
     test!(s, c, "signed.v4_delete", {
-        let b = bucket("sig-del", json!({})).await?;
+        let b = bucket("sig-del", Bucket::new()).await?;
         put(&c, &b, "o", "x").await?;
         assert_eq!(http("DELETE", &url(&b, "o").with_method(Method::DELETE).sign_with(&k).await?, &[], "").await?.status(), 204);
         status(c.read_object(&b, "o").send().await, 404);
@@ -540,7 +464,7 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 
     let k = signer.clone();
     test!(s, c, "signed.expired", {
-        let b = bucket("sig-exp", json!({})).await?;
+        let b = bucket("sig-exp", Bucket::new()).await?;
         put(&c, &b, "o", "x").await?;
         let u = url(&b, "o").with_expiration(Duration::from_secs(1)).sign_with(&k).await?;
         tokio::time::sleep(Duration::from_millis(2200)).await;
@@ -550,7 +474,7 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 
     let k = signer.clone();
     test!(s, c, "signed.url_styles", "the bucket-bound host name is only generated; it needs DNS and a load balancer to be served", {
-        let b = bucket("sig-style", json!({})).await?;
+        let b = bucket("sig-style", Bucket::new()).await?;
         put(&c, &b, "o", "data").await?;
         let u = url(&b, "o").with_url_style(UrlStyle::VirtualHostedStyle).sign_with(&k).await?;
         let (host, rest) = u.strip_prefix("http://").unwrap().split_once('/').unwrap();
@@ -567,7 +491,7 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 
     let k = signer;
     test!(s, c, "signed.post_policy", {
-        let b = bucket("sig-post", json!({})).await?;
+        let b = bucket("sig-post", Bucket::new()).await?;
         let policy = PostPolicyV4Builder::for_object(&b, "o").with_endpoint(HOST.as_str()).with_expiration(Duration::from_secs(300))
             .with_url_style(UrlStyle::PathStyle).with_client_email(EMAIL)
             .with_field("x-goog-meta-k", "v").with_field("Content-Type", "text/plain").with_starts_with("Content-Type", "text/")
@@ -586,8 +510,12 @@ fn signed(s: &mut Suite, c: Storage) -> R {
 }
 
 fn behaviour(s: &mut Suite, c: Storage) {
-    test!(s, c, "bucket.user_project", "requesterPays is set with plain HTTP, UpdateBucket needs gRPC; requests go through with_quota_project", {
-        let b = bucket("userproject", json!({"billing": {"requesterPays": true}})).await?;
+    test!(s, c, "bucket.user_project", "requests go through with_quota_project", {
+        let b = bucket("userproject", Bucket::new()).await?;
+        let pays = Bucket::new().set_name(&b).set_billing(Billing::new().set_requester_pays(true));
+        control().update_bucket().set_bucket(pays).set_update_mask(mask(["billing"])).send().await?;
+        let got = control().get_bucket().set_name(&b).with_quota_project("payer").send().await?;
+        assert!(got.billing.unwrap().requester_pays);
         c.write_object(&b, "o", "x").with_quota_project("payer").with_user_agent("matrix/1").send_buffered().await?;
         assert_eq!(all(c.read_object(&b, "o").with_quota_project("payer").with_user_agent("matrix/1").send().await?).await?, b"x");
     });
@@ -600,7 +528,7 @@ fn behaviour(s: &mut Suite, c: Storage) {
             .with_universe_domain("googleapis.com").with_custom_header("x-matrix".parse()?, "1".parse()?).with_tracing()
             .with_connect_timeout(Duration::from_secs(5)).with_read_timeout(Duration::from_secs(20)).with_grpc_subchannel_count(1)
             .build().await?;
-        let b = bucket("endpoint", json!({})).await?;
+        let b = bucket("endpoint", Bucket::new()).await?;
         put(&c2, &b, "o", "x").await?;
         assert_eq!((get(&c2, &b, "o").await?, get(&c, &b, "o").await?), (b"x".to_vec(), b"x".to_vec()));
     });
@@ -618,10 +546,10 @@ fn behaviour(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "client.retry", PORT, {
-        let b = bucket("retry", json!({})).await?;
+        let b = bucket("retry", Bucket::new()).await?;
         put(&c, &b, "retry-me", "data").await?;
         // The default policies, with a second or more between the attempts.
-        fault(json!({"method": "GET", "path": "retry-me", "status": 503, "times": 2})).await?;
+        fault(json!({"method": "GET", "path": "rust-retry/o/retry-me", "status": 503, "times": 2})).await?;
         assert_eq!(get(&c, &b, "retry-me").await?, b"data");
 
         let fast = builder().with_backoff_policy(quick()).with_retry_throttler(CircuitBreaker::clamp(1000, 0, 1))
@@ -642,6 +570,14 @@ fn behaviour(s: &mut Suite, c: Storage) {
             .with_backoff_policy(quick()).with_retry_throttler(CircuitBreaker::default());
         assert_eq!(all(r.send().await?).await?, b"x");
 
+        // The same over gRPC.
+        let rpc = |times: u32| fault(json!({"method": "POST", "path": format!("/google.storage.v2.Storage/GetBucket?bucket={b}"), "status": 503, "times": times}));
+        let get_bucket = || control().get_bucket().set_name(&b);
+        rpc(2).await?;
+        assert_eq!(get_bucket().send().await?.name, b);
+        rpc(1).await?;
+        code(get_bucket().with_retry_policy(NeverRetry).send().await, Code::Unavailable);
+
         // A failing chunk: the SDK asks for the persisted range and continues the session.
         for (object, buffered) in [("chunks", true), ("whole", false)] {
             fault(json!({"method": "PUT", "path": format!("name={object}"), "status": 503})).await?;
@@ -653,7 +589,7 @@ fn behaviour(s: &mut Suite, c: Storage) {
     });
 
     test!(s, c, "client.retry_download", {
-        let b = bucket("retry-down", json!({})).await?;
+        let b = bucket("retry-down", Bucket::new()).await?;
         c.write_object(&b, "broken", DATA.clone()).send_buffered().await?;
         let cut = || fault(json!({"method": "GET", "path": "rust-retry-down/o/broken", "truncate": MB}));
         cut().await?;
@@ -672,10 +608,17 @@ fn behaviour(s: &mut Suite, c: Storage) {
         cut().await?;
         let e = all(limited.read_object(&b, "broken").with_read_resume_policy(NeverResume).send().await?).await.unwrap_err();
         assert!(e.is_io(), "{e:?}");
+
+        // A dropped gRPC stream.
+        fault(json!({"method": "POST", "path": format!("BidiReadObject?bucket={b}"), "truncate": 2 * MB + MB / 2})).await?;
+        let counting = Counting::default();
+        let (_descriptor, r) = c.open_object(&b, "broken").with_read_resume_policy(counting.clone()).send_and_read(ReadRange::all()).await?;
+        assert!(all(r).await? == *DATA);
+        assert_eq!(counting.0.load(Ordering::Relaxed), 1);
     });
 
     test!(s, c, "client.concurrency", {
-        let b = bucket("parallel", json!({})).await?;
+        let b = bucket("parallel", Bucket::new()).await?;
         let tasks = (0..20).map(|i| {
             let (c, b) = (c.clone(), b.clone());
             tokio::spawn(async move {

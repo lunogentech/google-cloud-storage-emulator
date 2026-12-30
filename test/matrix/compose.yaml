@@ -1,6 +1,6 @@
 # The client matrix: the emulator and one container per language. Nothing but Docker is needed.
 #
-#   test/matrix/run.sh [lang[@sdk-version] ...]                      run and report (JUnit, Markdown)
+#   test/matrix/run.sh [suite[@sdk-version] ...]                     run and report (JUnit, Markdown)
 #   docker compose -f test/matrix/compose.yaml up --build python     run one suite and watch its output
 name: gcs-matrix
 
@@ -13,6 +13,11 @@ x-suite: &suite
   depends_on:
     gcs: {condition: service_healthy}
     fixtures: {condition: service_completed_successfully}
+
+# The same suite and image, but the library talks gRPC wherever it can.
+x-grpc: &grpc
+  STORAGE_EMULATOR_HOST: http://gcs:4443
+  MATRIX_TRANSPORT: grpc
 
 # Unset, SDK_VERSION leaves the default of the suite's Dockerfile: the latest release.
 x-args: &args [SDK_VERSION]
@@ -40,6 +45,12 @@ services:
     build: {context: cpp, args: *args}
     image: gcs-matrix-cpp:${SDK_VERSION:-latest}
 
+  cpp-grpc:
+    <<: *suite
+    build: {context: cpp, args: *args}
+    image: gcs-matrix-cpp:${SDK_VERSION:-latest}
+    environment: *grpc
+
   csharp:
     <<: *suite
     build: {context: csharp, args: *args}
@@ -55,10 +66,22 @@ services:
     build: {context: go, args: *args}
     image: gcs-matrix-go:${SDK_VERSION:-latest}
 
+  go-grpc:
+    <<: *suite
+    build: {context: go, args: *args}
+    image: gcs-matrix-go:${SDK_VERSION:-latest}
+    environment: *grpc
+
   java:
     <<: *suite
     build: {context: java, args: *args}
     image: gcs-matrix-java:${SDK_VERSION:-latest}
+
+  java-grpc:
+    <<: *suite
+    build: {context: java, args: *args}
+    image: gcs-matrix-java:${SDK_VERSION:-latest}
+    environment: *grpc
 
   node:
     <<: *suite
@@ -74,6 +97,12 @@ services:
     <<: *suite
     build: {context: python, args: *args}
     image: gcs-matrix-python:${SDK_VERSION:-latest}
+
+  python-grpc:
+    <<: *suite
+    build: {context: python, args: *args}
+    image: gcs-matrix-python:${SDK_VERSION:-latest}
+    environment: *grpc
 
   ruby:
     <<: *suite

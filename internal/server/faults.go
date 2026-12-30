@@ -7,13 +7,13 @@ import (
 	"slices"
 	"strings"
 
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 // fault makes matching requests fail, for testing retry behaviour.
 type fault struct {
 	Method   string `json:"method"`   // empty matches all
-	Path     string `json:"path"`     // substring of the escaped path and query
+	Path     string `json:"path"`     // substring of the escaped path and query, for gRPC see serveGRPC
 	Status   int    `json:"status"`   // respond with this error, or
 	Truncate int64  `json:"truncate"` // drop the connection after this many body bytes
 	Times    int    `json:"times"`    // default 1
@@ -34,11 +34,11 @@ func (s *Server) addFault(r io.Reader) error {
 	return nil
 }
 
-func (s *Server) takeFault(r *http.Request) *fault {
+func (s *Server) takeFault(method, target string) *fault {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, f := range s.faults {
-		if (f.Method == "" || f.Method == r.Method) && strings.Contains(r.URL.RequestURI(), f.Path) {
+		if (f.Method == "" || f.Method == method) && strings.Contains(target, f.Path) {
 			hit := *f
 			if f.Times--; f.Times == 0 {
 				s.faults = slices.Delete(s.faults, i, i+1)
@@ -55,12 +55,15 @@ type truncatedWriter struct {
 	left int64
 }
 
+// Flush is needed for gRPC streams.
+func (w *truncatedWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
+
 func (w *truncatedWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) < w.left {
 		w.left -= int64(len(p))
 		return w.ResponseWriter.Write(p)
 	}
 	_, _ = w.ResponseWriter.Write(p[:w.left])
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	w.Flush()
 	panic(http.ErrAbortHandler)
 }

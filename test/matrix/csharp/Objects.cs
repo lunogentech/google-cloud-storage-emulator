@@ -80,13 +80,16 @@ static class Objects
             Fails(400, () => Client.PatchObject(Time(when.AddDays(-1))));
         });
 
-        Feature("object.contexts", () =>
+        Feature("object.contexts", async () =>
         {
             var b = Bucketed("obj-ctx");
             string Values() => string.Join(",", (Client.GetObject(b, "o").Contexts?.Custom ?? new Dictionary<string, ObjectCustomContextPayload>()).OrderBy(c => c.Key).Select(c => $"{c.Key}={c.Value.Value}"));
             Put(new Obj { Bucket = b, Name = "o", Contexts = Contexts(("dept", "hr"), ("tier", "1")) });
             Eq(Values(), "dept=hr,tier=1");
             var dept = Client.GetObject(b, "o").Contexts.Custom["dept"];
+            var full = Folders.Control.ViewObjectFullContext($"projects/_/buckets/{b}/objects/o", "dept");
+            Eq((await Folders.Control.ViewObjectFullContextAsync($"projects/_/buckets/{b}/objects/o", "tier")).Value, "1");
+            Eq((full.Type.ToString(), full.Key, full.Value, full.CreateTime != null), ("Custom", "dept", "hr", true));
             Check(dept.CreateTimeDateTimeOffset != null && dept.UpdateTimeDateTimeOffset != null);
             Client.PatchObject(new() { Bucket = b, Name = "o", Contexts = Contexts(("dept", "it"), ("tier", null)) });
             Eq(Values(), "dept=it");
@@ -188,7 +191,7 @@ static class Objects
         Feature("list.folders_as_prefixes", () =>
         {
             var b = Bucketed("ls-folders", Hierarchical);
-            Client.Service.Folders.Insert(new() { Name = "empty/" }, b).Execute();
+            Folders.Control.CreateFolder($"projects/_/buckets/{b}", new(), "empty/");
             Eq(List(b, new() { Delimiter = "/", IncludeFoldersAsPrefixes = true }), (Array.Empty<string>(), new[] { "empty/" }));
         });
 

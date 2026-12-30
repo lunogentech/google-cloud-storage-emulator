@@ -6,109 +6,7 @@
 
 | Feature | Suites | Why |
 |---|---|---|
-| `bucket.create` | rust | StorageControl::create_bucket (google.storage.v2.Storage/CreateBucket) |
-| `bucket.create_options` | rust | StorageControl::create_bucket (google.storage.v2.Storage/CreateBucket) |
-| `bucket.create_duplicate` | rust | StorageControl::create_bucket (google.storage.v2.Storage/CreateBucket) |
-| `bucket.create_predefined_acl` | rust | StorageControl::create_bucket (google.storage.v2.Storage/CreateBucket) |
-| `bucket.get` | rust | StorageControl::get_bucket (google.storage.v2.Storage/GetBucket) |
-| `bucket.missing` | rust | StorageControl::get_bucket (google.storage.v2.Storage/GetBucket) |
-| `bucket.list` | rust | StorageControl::list_buckets (google.storage.v2.Storage/ListBuckets) |
-| `bucket.list_paged` | rust | StorageControl::list_buckets (google.storage.v2.Storage/ListBuckets) |
-| `bucket.update_labels` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `bucket.precondition` | rust | StorageControl::update_bucket and delete_bucket (google.storage.v2.Storage/UpdateBucket, DeleteBucket) |
-| `bucket.delete` | rust | StorageControl::delete_bucket (google.storage.v2.Storage/DeleteBucket) |
-| `config.versioning` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.lifecycle` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.cors` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.website` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.logging` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.default_storage_class` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.default_event_hold` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.default_kms` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.encryption_enforcement` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.retention_policy` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.retention_lock` | rust | StorageControl::lock_bucket_retention_policy (google.storage.v2.Storage/LockBucketRetentionPolicy) |
-| `config.object_retention` | rust | StorageControl::create_bucket (google.storage.v2.Storage/CreateBucket) |
-| `config.uniform_access` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.public_access_prevention` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.autoclass` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.rpo` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.custom_placement` | rust | StorageControl::create_bucket (google.storage.v2.Storage/CreateBucket) |
-| `config.soft_delete_policy` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `config.hierarchical_namespace` | rust | StorageControl::create_bucket (google.storage.v2.Storage/CreateBucket) |
-| `config.ip_filter` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `download.chunked` | rust | Storage::open_object and ObjectDescriptor::read_range (google.storage.v2.Storage/BidiReadObject) |
-| `object.get` | rust | StorageControl::get_object (google.storage.v2.Storage/GetObject) |
-| `object.exists` | rust | StorageControl::get_object (google.storage.v2.Storage/GetObject) |
-| `object.update` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `object.metadata_remove` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `object.precondition` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `object.storage_class` | rust | StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject) |
-| `object.custom_time` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `object.contexts` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `object.delete` | rust | StorageControl::delete_object (google.storage.v2.Storage/DeleteObject) |
-| `object.delete_precondition` | rust | StorageControl::delete_object (google.storage.v2.Storage/DeleteObject) |
-| `list.all` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.prefix` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.delimiter` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.trailing_delimiter` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.paged` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.offsets` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.glob` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.versions` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.soft_deleted` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.fields` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.folders_as_prefixes` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `list.context_filter` | rust | StorageControl::list_objects (google.storage.v2.Storage/ListObjects) |
-| `copy.same_bucket` | rust | StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject) |
-| `copy.cross_bucket` | rust | StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject) |
-| `copy.override_metadata` | rust | StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject) |
-| `copy.precondition` | rust | StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject) |
-| `copy.generation` | rust | StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject) |
-| `rewrite.multi_call` | rust | StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject) |
-| `compose.basic` | rust | StorageControl::compose_object (google.storage.v2.Storage/ComposeObject) |
-| `compose.precondition` | rust | StorageControl::compose_object (google.storage.v2.Storage/ComposeObject) |
-| `compose.delete_sources` | rust | StorageControl::compose_object (google.storage.v2.Storage/ComposeObject) |
-| `move.object` | rust | StorageControl::move_object (google.storage.v2.Storage/MoveObject) |
-| `version.lifecycle` | rust | StorageControl::delete_object, get_object, list_objects (google.storage.v2.Storage/DeleteObject, GetObject, ListObjects) |
-| `soft.restore` | rust | StorageControl::restore_object, get_object (google.storage.v2.Storage/RestoreObject, GetObject) |
-| `hold.temporary` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `hold.event_based` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `retention.object` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `csek.rotate` | rust | StorageControl::rewrite_object (google.storage.v2.Storage/RewriteObject) |
-| `csek.compose_copy` | rust | StorageControl::compose_object, rewrite_object (google.storage.v2.Storage/ComposeObject, RewriteObject) |
-| `acl.bucket` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `acl.default_object` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `acl.object` | rust | StorageControl::update_object (google.storage.v2.Storage/UpdateObject) |
-| `acl.entities` | rust | StorageControl::update_bucket (google.storage.v2.Storage/UpdateBucket) |
-| `iam.get_set` | rust | StorageControl::get_iam_policy, set_iam_policy (google.storage.control.v2.StorageControl/GetIamPolicy, SetIamPolicy) |
-| `iam.etag_conflict` | rust | StorageControl::get_iam_policy, set_iam_policy (google.storage.control.v2.StorageControl/GetIamPolicy, SetIamPolicy) |
-| `iam.conditions` | rust | StorageControl::get_iam_policy, set_iam_policy (google.storage.control.v2.StorageControl/GetIamPolicy, SetIamPolicy) |
-| `iam.test_permissions` | rust | StorageControl::test_iam_permissions (google.storage.control.v2.StorageControl/TestIamPermissions) |
-| `transfer.chunked_upload` | go | Writer.EnableParallelUpload is ignored by the HTTP client |
-| `transfer.chunked_upload` | rust | Storage::parallel_upload, an unstable API (google.storage.v2.Storage/CreateObjectWriteSession, BidiWriteSegment, FinalizeObjectWriteSession) |
-| `transfer.chunked_download` | rust | Storage::open_object and ObjectDescriptor::read_range (google.storage.v2.Storage/BidiReadObject) |
-| `folder.crud` | cpp | folders are only in storagecontrol_v2::StorageControlClient, which has no REST transport |
-| `folder.crud` | go | the client in storage/control/apiv2 needs gRPC; its REST variant calls /v2/projects/_/buckets/..., which storage.googleapis.com does not serve either (400 InvalidBucketName 'v2') |
-| `folder.crud` | java, python | folders are in the separate google-cloud-storage-control package |
-| `folder.crud` | node | folders are in the separate @google-cloud/storage-control package |
-| `folder.crud` | php | only in google/cloud-storage-control, which requires ext-grpc; its REST transport calls /v2/projects/_/buckets/..., not the JSON API |
-| `folder.crud` | ruby | google-cloud-storage-control works over gRPC only; Cloud Storage does not serve the paths of its REST transport |
-| `folder.crud` | rust | StorageControl::create_folder, get_folder, list_folders, delete_folder, delete_folder_recursive, get_storage_layout (google.storage.control.v2.StorageControl/CreateFolder, GetFolder, ListFolders, DeleteFolder, DeleteFolderRecursive, GetStorageLayout) |
-| `folder.rename` | cpp | folders are only in storagecontrol_v2::StorageControlClient, which has no REST transport |
-| `folder.rename` | go | the client in storage/control/apiv2 needs gRPC; its REST variant calls /v2/projects/_/buckets/..., which storage.googleapis.com does not serve either (400 InvalidBucketName 'v2') |
-| `folder.rename` | java, python | folders are in the separate google-cloud-storage-control package |
-| `folder.rename` | node | folders are in the separate @google-cloud/storage-control package |
-| `folder.rename` | php | only in google/cloud-storage-control, which requires ext-grpc; its REST transport calls /v2/projects/_/buckets/..., not the JSON API |
-| `folder.rename` | ruby | google-cloud-storage-control works over gRPC only; Cloud Storage does not serve the paths of its REST transport |
-| `folder.rename` | rust | StorageControl::rename_folder, get_operation (google.storage.control.v2.StorageControl/RenameFolder, google.longrunning.Operations/GetOperation) |
-| `managed_folder.crud` | cpp | managed folders are only in storagecontrol_v2::StorageControlClient, which has no REST transport |
-| `managed_folder.crud` | go | the client in storage/control/apiv2 needs gRPC, its REST variant has no path for these methods |
-| `managed_folder.crud` | java, python | folders are in the separate google-cloud-storage-control package |
-| `managed_folder.crud` | node | folders are in the separate @google-cloud/storage-control package |
-| `managed_folder.crud` | php | only in google/cloud-storage-control, which requires ext-grpc; its REST transport calls /v2/projects/_/buckets/..., not the JSON API |
-| `managed_folder.crud` | ruby | google-cloud-storage-control works over gRPC only; Cloud Storage does not serve the paths of its REST transport |
-| `managed_folder.crud` | rust | StorageControl::create_managed_folder, get_managed_folder, list_managed_folders, update_managed_folder, delete_managed_folder (google.storage.control.v2.StorageControl/CreateManagedFolder, GetManagedFolder, ListManagedFolders, UpdateManagedFolder, DeleteManagedFolder) |
+| `transfer.chunked_upload` | rust | Storage::parallel_upload, unstable and only with --cfg google_cloud_unstable_storage_parallel_upload (google.storage.v2.Storage/CreateObjectWriteSession, BidiWriteSegment, FinalizeObjectWriteSession) |
 
 ## Prevented by the client library
 
@@ -123,257 +21,433 @@ None.
 | Feature | Suites | Why |
 |---|---|---|
 | `bucket.create_predefined_acl` | dart | createBucket has no predefinedAcl, so patchBucket applies both |
-| `bucket.get` | go | BucketAttrs has no ID, the name is asserted instead |
+| `bucket.get` | go-grpc, go | BucketAttrs has no ID, the name is asserted instead; no etag over gRPC |
 | `bucket.get` | ruby | projectNumber and etag are not exposed by Bucket |
+| `bucket.delete` | rust | a bucket with objects: FAILED_PRECONDITION |
 | `bucket.soft_deleted` | dart | list only; bucketMetadata has no generation or softDeleted parameter and there is no restore |
+| `bucket.user_project` | cpp-grpc | the UserProject request option is silently ignored over gRPC, only UserProjectOption is sent |
 | `bucket.user_project` | dart | requesterPays can only be set at creation, BucketMetadataPatchBuilder has no billing |
-| `bucket.user_project` | rust | requesterPays is set with plain HTTP, UpdateBucket needs gRPC; requests go through with_quota_project; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `config.default_storage_class` | cpp | the class after ResetStorageClass is not asserted, the discovery document does not specify it |
+| `bucket.user_project` | rust | requests go through with_quota_project |
+| `config.default_storage_class` | cpp-grpc, cpp | the class after ResetStorageClass is not asserted, the discovery document does not specify it |
 | `config.default_storage_class` | dart | set at creation, BucketMetadataPatchBuilder has no storageClass |
+| `config.default_event_hold` | go-grpc, go | the gRPC client always sends a value for new objects, so only the setting is tested there |
+| `config.encryption_enforcement` | cpp-grpc | written with UpdateBucket, as PatchBucket throws a JSON exception without a KMS key; read with AsyncClient::GetBucket, as BucketMetadata lacks the setting |
 | `config.uniform_access` | dart | set at creation, BucketMetadataPatchBuilder has no iamConfiguration |
 | `config.public_access_prevention` | dart | set at creation, BucketMetadataPatchBuilder has no iamConfiguration |
-| `config.rpo` | cpp | the value after ResetRpo is not asserted, the discovery document does not specify it |
+| `config.autoclass` | cpp-grpc | the terminal class can only be set when a bucket is created: PatchBucket and UpdateBucket drop it over gRPC |
+| `config.rpo` | cpp-grpc, cpp | the value after ResetRpo is not asserted, the discovery document does not specify it |
 | `config.rpo` | dart | set at creation, BucketMetadataPatchBuilder has no rpo |
-| `config.soft_delete_policy` | cpp | the policy after ResetSoftDeletePolicy is not asserted, the discovery document does not specify it |
+| `config.soft_delete_policy` | cpp-grpc, cpp | the policy after ResetSoftDeletePolicy is not asserted, the discovery document does not specify it |
 | `config.soft_delete_policy` | php | softDeletePolicy is not in the phpdoc, but passed through by the service definition |
 | `config.ip_filter` | dart | public ranges only; the VPC sources of BucketIpFilter have no network name |
-| `upload.bytes` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.empty` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.text_unicode` | rust | listed with plain HTTP; buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `upload.bytes` | python-grpc | appendable objects have no MD5 hash |
+| `upload.empty` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
+| `upload.text_unicode` | python-grpc | the gRPC client has no listing, that is done over HTTP |
 | `upload.file` | csharp | no file helper in this SDK; a FileStream is passed |
 | `upload.file` | dart | no file helper; File.openRead().pipe(sink) with the SDK's StreamSink |
-| `upload.file` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `upload.file` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
 | `upload.stream` | ruby | only IO objects with a known size (StringIO, File, Tempfile); the SDK cannot upload from a pipe |
-| `upload.stream` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.resumable_chunked` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `upload.stream` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
+| `upload.resumable_chunked` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
 | `upload.resume` | python | only through the low-level google.cloud.storage._media module |
 | `upload.resume` | ruby | create_file continues its own session after an error; only the low-level google-apis-storage_v1 gem can take over a session |
-| `upload.metadata` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; the retention mode is given as a string, since the SDK's enum is sent as UNLOCKED and the API documents Unlocked; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.storage_class` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.predefined_acl` | rust | the ACL is read with plain HTTP; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.kms` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.checksum_ok` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.checksum_mismatch` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.precondition_create` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.precondition_overwrite` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.gzip` | cpp, csharp, dart, php, python, ruby | no compression option; compressed by the test |
-| `upload.gzip` | go | no compression option, compressed by the test |
-| `upload.gzip` | java | no option to store compressed; compressed by the test |
-| `upload.gzip` | rust | no compression option; compressed by the test; buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `upload.overwrite` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `download.bytes` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `upload.metadata` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; the retention mode is given as a string, since the SDK's enum is sent as UNLOCKED and the API documents Unlocked |
+| `upload.checksum_ok` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
+| `upload.checksum_mismatch` | python-grpc | appendable objects are visible from the start, so the object stays, unfinalized |
+| `upload.checksum_mismatch` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
+| `upload.precondition_create` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
+| `upload.gzip` | cpp-grpc, cpp, csharp, dart, php, python-grpc, python, ruby, rust | no compression option; compressed by the test |
+| `upload.gzip` | go-grpc, go | no compression option, compressed by the test |
+| `upload.gzip` | java-grpc, java | no option to store compressed; compressed by the test |
 | `download.file` | csharp | no file helper in this SDK; a FileStream is passed |
-| `download.file` | go | through the transfermanager package |
+| `download.file` | go-grpc, go | through the transfermanager package |
+| `download.file` | python-grpc | no helper for files; download_ranges writes to an open file |
 | `download.stream` | ruby | no reader object; the SDK writes to any IO, here a pipe that is read in small pieces |
-| `download.stream` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
 | `download.range` | php | no option of its own; the documented way is a Range header in restOptions |
-| `download.range` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `download.suffix` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `download.chunked` | cpp | seekg is not supported; a new stream with ReadFromOffset continues elsewhere |
+| `download.chunked` | cpp-grpc, cpp | seekg is not supported; a new stream with ReadFromOffset continues elsewhere |
 | `download.chunked` | csharp | ChunkSize only sizes the buffer of a single request; chunks are requested through the Range option |
-| `download.chunked` | go | Reader cannot seek, the parts come from the transfermanager package |
+| `download.chunked` | go-grpc, go | Reader cannot seek, the parts come from the transfermanager package |
 | `download.chunked` | node | ranged createReadStream calls; no seekable reader in this SDK |
 | `download.chunked` | php | no chunked download; seekable only with validate=false, on a stream buffered in full; gs:// files cannot seek |
-| `download.generation` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `download.chunked` | python-grpc | random access over one open object, no file-like reader |
 | `download.gzip_transcoded` | dart | the SDK accepts gzip and the HTTP client inflates it, so the server does not transcode |
+| `download.gzip_transcoded` | java-grpc | not the default over gRPC, needs shouldReturnRawInputStream(false) |
 | `download.gzip_transcoded` | ruby | the SDK asks for the gzip bytes and decompresses them itself |
-| `download.gzip_transcoded` | rust | not the default, needs with_automatic_decompression(true); buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `download.gzip_transcoded` | rust | not the default, needs with_automatic_decompression(true) |
 | `download.gzip_raw` | csharp | no option in StorageClient; through the public MediaDownloader and a StorageService with GZipEnabled=false |
 | `download.gzip_raw` | dart | no option on the call; through Storage(client:) with a client that has autoUncompress off |
-| `download.gzip_raw` | go | over the XML API; with WithJSONReads the SDK refuses its own Accept-Encoding header |
+| `download.gzip_raw` | go-grpc, go | over the XML API; with WithJSONReads the SDK refuses its own Accept-Encoding header |
 | `download.gzip_raw` | php | with the HTTP client's options in restOptions |
-| `download.gzip_raw` | rust | the stored bytes are the default; buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `download.gzip_raw` | python-grpc | no option, the stored bytes are all the gRPC API returns |
+| `download.gzip_raw` | rust | the stored bytes are the default |
 | `download.checksum` | php | the SDK skips its validation if the response has X-Goog-Stored-Content-Encoding, even "identity"; the test removes this header in a custom httpHandler |
-| `download.checksum` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `download.precondition` | cpp-grpc | IfMatchEtag and IfNoneMatchEtag are silently ignored over gRPC |
 | `download.precondition` | node | metadata reads only; download and createReadStream ignore preconditionOpts |
 | `download.precondition` | php | downloads ignore the ifGenerationMatch options, so the query is set with restOptions; a 304 is an empty result, not an error |
-| `download.precondition` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `download.missing` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `object.get` | go | ObjectAttrs has no ID, bucket, name and generation are asserted instead |
-| `object.exists` | cpp | no exists method; GetObjectMetadata succeeds or returns kNotFound |
+| `object.get` | go-grpc, go | ObjectAttrs has no ID, bucket, name and generation are asserted instead; no etag and mediaLink over gRPC |
+| `object.get` | java-grpc | the gRPC resource has no id, mediaLink and selfLink |
+| `object.get` | python-grpc | the gRPC API has no id and no mediaLink |
+| `object.get` | rust | no id and mediaLink in the gRPC API |
+| `object.exists` | cpp-grpc, cpp | no exists method; GetObjectMetadata succeeds or returns kNotFound |
 | `object.exists` | csharp | no exists call; GetObject raises 404 |
 | `object.exists` | dart | no exists method; metadata() throws NotFoundException |
-| `object.exists` | go | no exists method, Attrs returns ErrObjectNotExist |
-| `object.metadata_remove` | go | single keys cannot be removed: a metadata update merges, so everything is cleared and the rest set again |
+| `object.exists` | go-grpc, go | no exists method, Attrs returns ErrObjectNotExist |
+| `object.exists` | rust | get_object with NOT_FOUND |
+| `object.metadata_remove` | go-grpc, go | single keys cannot be removed: a metadata update merges, so everything is cleared and the rest set again |
+| `object.precondition` | python-grpc | on reading metadata; there is no update |
+| `object.storage_class` | rust | a rewrite onto itself |
+| `object.custom_time` | python-grpc | set by the writer and read; there is no update |
 | `object.contexts` | dart | changed by rewriting the object, ObjectMetadataPatchBuilder has no contexts |
+| `object.contexts` | python-grpc | set by the writer and read; there is no update |
+| `list.all` | go-grpc | without the dataflux package: it cancels the slower of two listings, but does not recognise the gRPC code CANCELED and fails at random |
 | `list.delimiter` | dart | items only; listObjects drops the common prefixes of the response |
 | `list.trailing_delimiter` | dart | items only; listObjects drops the common prefixes of the response |
-| `list.paged` | cpp | pages and their tokens are hidden behind the StreamRange; resumed with StartOffset instead |
+| `list.paged` | cpp-grpc, cpp | pages and their tokens are hidden behind the StreamRange; resumed with StartOffset instead |
 | `list.paged` | dart | maxResults is the page size; a page token can be neither read nor passed |
 | `list.offsets` | php | not in the phpdoc, but passed through by the service definition |
-| `list.folders_as_prefixes` | cpp, go, java, node, php, python | the folder is created with a plain HTTP call, folders need the gRPC control client |
-| `list.folders_as_prefixes` | ruby | the folder is created with a plain HTTP call |
+| `list.folders_as_prefixes` | cpp, go-grpc, go, java, python | the folder is created with a plain HTTP call, folders need the gRPC control client |
+| `copy.override_metadata` | cpp-grpc | DestinationKmsKeyName not checked: the client sends destination.kms_key, which must not be populated, instead of destination_kms_key |
 | `copy.override_metadata` | php | not in the phpdoc, but passed through by the service definition |
 | `rewrite.multi_call` | csharp | through the generated client.Service, not wrapped by StorageClient; CopyObject follows the tokens itself |
-| `rewrite.multi_call` | go | Copier.maxBytesRewrittenPerCall is not exported, a custom http.RoundTripper adds the parameter |
+| `rewrite.multi_call` | go-grpc, go | Copier.maxBytesRewrittenPerCall is not exported, an http.RoundTripper or gRPC interceptor adds the parameter |
 | `rewrite.multi_call` | node | no maxBytesRewrittenPerCall option, so a request interceptor adds it; File.copy follows the tokens itself |
 | `rewrite.multi_call` | python | the SDK has no maxBytesRewrittenPerCall, so a single call; the token parameter is exercised with None |
 | `compose.basic` | csharp | through the generated client.Service, not wrapped by StorageClient |
 | `compose.basic` | ruby | componentCount is not exposed by File |
 | `compose.precondition` | cpp | target only: the SDK sends the source precondition outside of objectPreconditions, where the API does not look for it |
 | `compose.precondition` | csharp | through the generated client.Service, not wrapped by StorageClient |
-| `compose.precondition` | java | the SDK sends generation and ifGenerationMatch of a source together, so a stale source is 404 instead of 412 |
+| `compose.precondition` | java-grpc, java | the SDK sends generation and ifGenerationMatch of a source together, so a stale source is 404 instead of 412 |
 | `compose.precondition` | node | sources are pinned by generation, so a stale one is 404; no objectPreconditions in this SDK |
 | `compose.precondition` | php | source preconditions only by passing the raw sourceObjects; ifGenerationMatch=0 is silently dropped by the SDK (array_filter) |
 | `compose.delete_sources` | csharp | through the generated client.Service, not wrapped by StorageClient |
 | `compose.delete_sources` | node | the SDK deletes the sources with separate requests instead of the deleteSourceObjects field |
+| `soft.restore` | python-grpc | get only, there is no restore |
+| `hold.temporary` | python-grpc | set over HTTP: there is no update, and zonal buckets, the only ones the writer supports, have no holds |
+| `hold.event_based` | python-grpc | set over HTTP: there is no update, and zonal buckets, the only ones the writer supports, have no holds |
 | `retention.object` | dart | no overrideUnlockedRetention, so an Unlocked retention cannot be removed |
-| `csek.roundtrip` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `csek.wrong_key` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `csek.resumable` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `retention.object` | python-grpc | only that it blocks delete; set and removed over HTTP, there is no update |
+| `csek.resumable` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
 | `csek.compose_copy` | node | copy only; Bucket.combine does not send the customer key |
 | `csek.compose_copy` | python | copy only; Blob.compose does not send the customer key |
 | `acl.bucket` | csharp | through the generated client.Service; StorageClient only sets whole ACL lists |
+| `acl.bucket` | rust | no calls for single entries, the list is replaced |
 | `acl.default_object` | csharp | through the generated client.Service; StorageClient only sets whole ACL lists |
 | `acl.default_object` | dart | set at creation; no methods for defaultObjectAccessControls |
 | `acl.object` | csharp | through the generated client.Service; StorageClient only sets whole ACL lists |
-| `acl.object` | go | no make public or private helper, a predefined ACL is set instead |
+| `acl.object` | go-grpc, go | no make public or private helper, a predefined ACL is set instead |
 | `acl.object` | node | isPublic is only checked for a public object, because the emulator does not enforce access |
 | `acl.object` | php | public and private by predefinedAcl, there is no helper |
+| `acl.object` | rust | no calls for single entries, the list is replaced |
 | `acl.entities` | csharp | through the generated client.Service; StorageClient only sets whole ACL lists |
-| `iam.conditions` | go | a read policy does not expose its version |
-| `signed.v4_get` | go | SignedURLOptions.Insecure is needed, the default scheme is https |
+| `iam.conditions` | go-grpc, go | a read policy does not expose its version |
+| `signed.v4_get` | go-grpc, go | SignedURLOptions.Insecure is needed, the default scheme is https |
 | `signed.v4_get` | php | the URL always names https://storage.googleapis.com; sent to the emulator with that Host header |
-| `signed.v4_get` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `signed.v4_put` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `signed.v4_headers_query` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
 | `signed.v4_resumable` | php | signedUrlUploader and beginSignedUploadSession call storage.googleapis.com, a custom httpHandler redirects them |
-| `signed.v4_resumable` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `signed.v4_delete` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `signed.v2_get` | cpp | of the sub-resources only ?location is requested |
-| `signed.v2_get` | go | V2 URLs always start with https, the test replaces the scheme |
-| `signed.expired` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `signed.url_styles` | cpp, csharp, go, java, node, python, ruby | the bucket-bound host name is only generated; it needs DNS and a load balancer to be served |
+| `signed.v2_get` | cpp-grpc, cpp | of the sub-resources only ?location is requested |
+| `signed.v2_get` | go-grpc, go | V2 URLs always start with https, the test replaces the scheme |
+| `signed.url_styles` | cpp-grpc, cpp, csharp, go-grpc, go, java, node, python, ruby, rust | the bucket-bound host name is only generated; it needs DNS and a load balancer to be served |
 | `signed.url_styles` | php | a custom domain is only generated; it needs DNS and a load balancer to be served |
-| `signed.url_styles` | rust | the bucket-bound host name is only generated; it needs DNS and a load balancer to be served; buckets are created with plain HTTP, that needs gRPC in this SDK |
 | `signed.post_policy` | node | the bucket is appended to the generated URL, which lacks it with a custom endpoint |
 | `signed.post_policy` | ruby | the SDK hard-codes https://storage.googleapis.com in the form's URL, so the test replaces the host |
-| `signed.post_policy` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
 | `notification.crud` | go | no method gets a single configuration, it is taken from the list |
 | `batch.requests` | csharp | Google.Apis BatchRequest over client.Service; it needs the emulator's batch URL, the default is a hard-coded Google host |
 | `transfer.upload_many` | php | no bulk helper; uploadAsync() promises, the documented way for many objects |
 | `transfer.download_many` | php | no bulk helper; downloadAsStreamAsync() promises, the documented way for many objects |
+| `transfer.chunked_upload` | java-grpc | parallel composite upload; MultipartUploadClient is only for the HTTP transport |
 | `transfer.chunked_upload` | node | needs an interceptor on the auth client: it redirects the hard-coded https://<bucket>.<host> URL and sets responseType, without which the SDK cannot parse an application/xml response |
 | `transfer.chunked_upload` | php | no helper; a parallel composite upload put together from uploadAsync() and compose() |
-| `transfer.chunked_download` | cpp | no download helper; the test reads ranges with ReadRange in parallel |
+| `transfer.chunked_download` | cpp-grpc, cpp | no download helper; the test reads ranges with ReadRange in parallel |
 | `transfer.chunked_download` | php | no helper; Range headers with downloadAsStreamAsync() |
-| `folder.crud` | csharp | through the generated client.Service, not wrapped by StorageClient |
-| `folder.rename` | csharp | through the generated client.Service, not wrapped by StorageClient |
-| `managed_folder.crud` | csharp | through the generated client.Service, not wrapped by StorageClient |
+| `transfer.chunked_download` | python-grpc | no helper for files; parallel calls of download_ranges share one stream |
+| `transfer.chunked_download` | rust | parallel ranges of one ObjectDescriptor, there is no helper that splits the file |
 | `client.emulator_env` | csharp | only with StorageClientBuilder.EmulatorDetection set; StorageClient.Create() ignores the variable |
 | `client.emulator_env` | node | requests need credentials even with the variable, so authClient: new PassThroughClient() is required |
 | `client.endpoint_option` | dart | plain HTTP needs useAuthWithCustomEndpoint: false, the default forces https; credentials go through Storage(client:) |
-| `client.endpoint_option` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `client.error_details` | cpp-grpc | code and message; the gRPC status has no google.rpc.ErrorInfo, whether the real service sends one could not be verified |
 | `client.error_details` | dart | code and message; ServiceException drops the reason |
+| `client.error_details` | java-grpc | code and message; the reason would come from google.rpc.ErrorInfo, which the emulator does not send |
 | `client.error_details` | php | reason and message only inside the JSON text of getMessage(); getReason() needs error.details, which this API does not send |
-| `client.error_details` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `client.retry` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it; buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `client.error_details` | python-grpc | code and message; the status has no google.rpc.ErrorInfo for the reason, whether the real service sends one could not be verified |
+| `client.retry` | python-grpc | on opening streams; get_object and delete_object only retry with an explicit policy |
+| `client.retry` | rust | through a forwarder on port 80: the SDK sends Host without the port and then rejects the session URI made from it |
 | `client.retry_download` | dart | the SDK downloads again from the start instead of resuming |
 | `client.retry_download` | ruby | tested with a connection reset; Net::HTTP takes a clean early close for the end, which the SDK reports as FileVerificationError |
-| `client.retry_download` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
-| `client.concurrency` | rust | buckets are created with plain HTTP, that needs gRPC in this SDK |
+| `append.upload` | java-grpc | BlobInfo has no finalize time; asserted is that only an unfinalized object can be opened again |
+| `append.upload` | rust | an unstable API, only with --cfg google_cloud_unstable_storage_bidi |
+| `append.takeover` | rust | an unstable API, only with --cfg google_cloud_unstable_storage_bidi |
+| `read.multi_range` | java-grpc | RangeSpec has no range from the end, it starts at an offset |
+| `read.multi_range` | python-grpc | no negative offsets, see download.suffix: the range from the end is calculated from persisted_size |
 
 ## No such API in the library
 
 | Feature | Suites | Why |
 |---|---|---|
-| `bucket.soft_deleted` | cpp | no SoftDeleted or Generation option for ListBuckets and GetBucketMetadata, and no RestoreBucket in storage::Client |
-| `bucket.soft_deleted` | go | no softDeleted or generation parameter in BucketIterator and BucketHandle, no bucket restore method |
-| `bucket.soft_deleted` | java | no softDeleted or generation option in BucketListOption and BucketGetOption, no Storage.restore for buckets |
+| `bucket.create` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.create_options` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.create_duplicate` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.create_predefined_acl` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.get` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.missing` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.list` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.list_paged` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.update_labels` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.precondition` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.delete` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `bucket.soft_deleted` | cpp-grpc, cpp | no SoftDeleted or Generation option for ListBuckets and GetBucketMetadata, and no RestoreBucket in storage::Client |
+| `bucket.soft_deleted` | go-grpc, go | no softDeleted or generation parameter in BucketIterator and BucketHandle, no bucket restore method |
+| `bucket.soft_deleted` | java-grpc, java | no softDeleted or generation option in BucketListOption and BucketGetOption, no Storage.restore for buckets |
+| `bucket.soft_deleted` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
 | `bucket.soft_deleted` | rust | no soft_deleted in ListBucketsRequest, no generation in GetBucketRequest, no restore call for buckets |
+| `bucket.user_project` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.versioning` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.lifecycle` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.cors` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.website` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.logging` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.default_storage_class` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.default_event_hold` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.default_kms` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
 | `config.encryption_enforcement` | dart | BucketEncryption has only defaultKmsKeyName |
+| `config.encryption_enforcement` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.retention_policy` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
 | `config.retention_lock` | dart | no method for buckets.lockRetentionPolicy; BucketRetentionPolicy.isLocked is output only |
-| `config.ip_filter` | cpp | no ipFilter field in BucketMetadata and BucketMetadataPatchBuilder |
-| `config.ip_filter` | go | no IP filter field in BucketAttrs and BucketAttrsToUpdate |
-| `upload.file` | go | no file upload helper, files are copied into a Writer with io.Copy (covered by upload.stream) |
+| `config.retention_lock` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.object_retention` | go-grpc | not supported in the gRPC client (codes.Unimplemented) |
+| `config.object_retention` | java-grpc | enableObjectRetention and BucketInfo.getObjectRetention are only for the HTTP transport, the gRPC one ignores them |
+| `config.object_retention` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.uniform_access` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.public_access_prevention` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.autoclass` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.rpo` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.custom_placement` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.soft_delete_policy` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `config.hierarchical_namespace` | python-grpc | buckets cannot be created or configured; reading the setting is folder.storage_layout |
+| `config.ip_filter` | cpp-grpc, cpp | no ipFilter field in BucketMetadata and BucketMetadataPatchBuilder |
+| `config.ip_filter` | go-grpc, go | no IP filter field in BucketAttrs and BucketAttrsToUpdate |
+| `config.ip_filter` | python-grpc | no bucket operations: AsyncGrpcClient has only get_object and delete_object, the storage control client has only the layout |
+| `upload.file` | go-grpc, go | no file upload helper, files are copied into a Writer with io.Copy (covered by upload.stream) |
+| `upload.resumable_chunked` | python-grpc | no resumable uploads, only appendable objects; continuing those is append.takeover |
 | `upload.resume` | dart | ResumableUploadSink neither exposes its session URI nor accepts one |
-| `upload.resume` | go | Writer has no session URI and cannot continue a session; NewWriterFromAppendableObject is for appendable gRPC objects, not for resumable uploads |
+| `upload.resume` | go-grpc, go | Writer has no session URI and cannot continue a session; NewWriterFromAppendableObject is for appendable gRPC objects, not for resumable uploads |
+| `upload.resume` | java-grpc | UnsupportedOperationException, not in the gRPC transport: WriteChannel#capture |
+| `upload.resume` | python-grpc | no resumable uploads, only appendable objects; continuing those is append.takeover |
 | `upload.resume` | rust | WriteObject neither exposes its session URI nor accepts one |
+| `upload.session_uri` | cpp-grpc | the resumable_session_id of the gRPC client is an upload_id for WriteObject, not a URL |
 | `upload.session_uri` | dart | uploadObjectFromSink keeps the session URI private |
-| `upload.session_uri` | go | no method returns the session URI; only a signed POST URL with x-goog-resumable:start can be made, see signed.v4_resumable |
-| `upload.session_uri` | java | WriteChannel does not expose the session URI; only StorageRpc.open returns it, which is annotated @InternalApi |
+| `upload.session_uri` | go-grpc, go | no method returns the session URI; only a signed POST URL with x-goog-resumable:start can be made, see signed.v4_resumable |
+| `upload.session_uri` | java-grpc, java | WriteChannel does not expose the session URI; only StorageRpc.open returns it, which is annotated @InternalApi |
+| `upload.session_uri` | python-grpc | no resumable uploads, only appendable objects; continuing those is append.takeover |
 | `upload.session_uri` | ruby | no method of Bucket or File returns a session URI; starting one with a signed URL is signed.v4_resumable |
 | `upload.session_uri` | rust | WriteObject keeps the session URI private |
+| `upload.storage_class` | python-grpc | the storage_class of AsyncAppendableObjectWriter can only be RAPID, the class of zonal buckets |
+| `upload.predefined_acl` | python-grpc | no predefined ACL in AsyncAppendableObjectWriter |
 | `upload.kms` | dart | no kmsKeyName parameter in uploadObject; the field of ObjectMetadata is documented as rejected when sent |
+| `upload.precondition_overwrite` | python-grpc | generation=0 is the only condition of AsyncAppendableObjectWriter, another generation appends |
 | `download.file` | dart | download and downloadObject return a Uint8List, no file target |
 | `download.file` | rust | ReadObjectResponse has next() and into_stream(), no file target |
 | `download.stream` | dart | download and downloadObject return a complete Uint8List, no stream |
+| `download.stream` | python-grpc | no stream object, AsyncMultiRangeDownloader fills buffers |
 | `download.range` | dart | no range parameter in download or downloadObject |
 | `download.suffix` | dart | no range parameter in download or downloadObject |
-| `download.suffix` | java | ReadChannel.seek and limit are absolute, RangeSpec (gRPC only) starts at an offset, and extraHeaders rejects Range |
+| `download.suffix` | java-grpc, java | ReadChannel.seek and limit are absolute, RangeSpec (gRPC only) starts at an offset, and extraHeaders rejects Range |
+| `download.suffix` | python-grpc | AsyncMultiRangeDownloader sends a negative offset, but rejects the reply, which has the resolved one (DataCorruption: Offset mismatch) |
 | `download.chunked` | dart | no chunked or seekable reader |
 | `download.chunked` | ruby | File#download has no chunk size and returns no seekable remote reader; it takes a single range |
+| `download.gzip_transcoded` | cpp-grpc | ReadObject returns the stored bytes, the gRPC API has no decompressive transcoding (google-cloud-cpp issue 8829) |
+| `download.gzip_transcoded` | go-grpc | gRPC has no transcoding, the stored bytes are returned |
+| `download.gzip_transcoded` | python-grpc | no decompression in AsyncMultiRangeDownloader |
+| `download.precondition` | python-grpc | AsyncMultiRangeDownloader has a generation, but no conditions |
 | `download.precondition` | ruby | no if_generation_match or similar option in File#download; metadata reads have them, see object.precondition |
+| `object.exists` | python-grpc | no exists method, get_object raises NotFound |
+| `object.update` | python-grpc | no update or rewrite: AsyncGrpcClient has only get_object and delete_object |
+| `object.metadata_remove` | python-grpc | no update or rewrite: AsyncGrpcClient has only get_object and delete_object |
+| `object.storage_class` | python-grpc | no update or rewrite: AsyncGrpcClient has only get_object and delete_object |
+| `list.all` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
+| `list.prefix` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
+| `list.delimiter` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
+| `list.trailing_delimiter` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
 | `list.trailing_delimiter` | ruby | no include_trailing_delimiter option in Bucket#files |
+| `list.paged` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
 | `list.offsets` | dart | no startOffset or endOffset in listObjects |
+| `list.offsets` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
 | `list.offsets` | ruby | no start_offset or end_offset option in Bucket#files |
 | `list.glob` | dart | no matchGlob in listObjects |
+| `list.glob` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
+| `list.versions` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
+| `list.soft_deleted` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
 | `list.fields` | dart | no fields parameter in any method |
+| `list.fields` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
 | `list.fields` | ruby | no fields option in Bucket#files |
 | `list.folders_as_prefixes` | dart | no includeFoldersAsPrefixes in listObjects, which also drops prefixes |
-| `list.context_filter` | cpp | no filter option for ListObjects; the headers offer Prefix, MatchGlob and offsets only |
+| `list.folders_as_prefixes` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
+| `list.context_filter` | cpp-grpc, cpp | no filter option for ListObjects; the headers offer Prefix, MatchGlob and offsets only |
 | `list.context_filter` | dart | no filter in listObjects |
+| `list.context_filter` | python-grpc | no listing: AsyncGrpcClient has only get_object and delete_object |
+| `copy.same_bucket` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
+| `copy.cross_bucket` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
+| `copy.override_metadata` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
+| `copy.precondition` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
+| `copy.generation` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
+| `rewrite.multi_call` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
 | `rewrite.multi_call` | ruby | no max_bytes_rewritten_per_call option in File#rewrite, and the rewrite token is not exposed |
 | `compose.basic` | dart | no method for objects.compose |
+| `compose.basic` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
 | `compose.precondition` | dart | no method for objects.compose |
+| `compose.precondition` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
 | `compose.delete_sources` | dart | no method for objects.compose |
+| `compose.delete_sources` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
+| `move.object` | python-grpc | no copy, rewrite, compose or move: AsyncGrpcClient has only get_object and delete_object |
 | `soft.restore` | dart | no method for objects.restore and no softDeleted in objectMetadata |
+| `retention.object` | go-grpc | not supported in the gRPC client (codes.Unimplemented) |
+| `retention.object` | java-grpc | BlobInfo.getRetention and overrideUnlockedRetention are only for the HTTP transport, the gRPC one drops the retention |
 | `csek.roundtrip` | dart | no parameter for an encryption key; ObjectMetadata.customerEncryption is output only |
+| `csek.roundtrip` | python-grpc | no encryption key in AsyncAppendableObjectWriter, AsyncMultiRangeDownloader and AsyncGrpcClient |
 | `csek.wrong_key` | dart | no parameter for an encryption key; ObjectMetadata.customerEncryption is output only |
+| `csek.wrong_key` | python-grpc | no encryption key in AsyncAppendableObjectWriter, AsyncMultiRangeDownloader and AsyncGrpcClient |
 | `csek.rotate` | dart | no parameter for an encryption key; ObjectMetadata.customerEncryption is output only |
+| `csek.rotate` | python-grpc | no encryption key in AsyncAppendableObjectWriter, AsyncMultiRangeDownloader and AsyncGrpcClient |
 | `csek.resumable` | dart | no parameter for an encryption key; ObjectMetadata.customerEncryption is output only |
+| `csek.resumable` | python-grpc | no encryption key in AsyncAppendableObjectWriter, AsyncMultiRangeDownloader and AsyncGrpcClient |
 | `csek.compose_copy` | dart | no parameter for an encryption key; ObjectMetadata.customerEncryption is output only |
+| `csek.compose_copy` | python-grpc | no encryption key in AsyncAppendableObjectWriter, AsyncMultiRangeDownloader and AsyncGrpcClient |
+| `acl.bucket` | python-grpc | no ACL methods: AsyncGrpcClient has only get_object and delete_object |
+| `acl.default_object` | python-grpc | no ACL methods: AsyncGrpcClient has only get_object and delete_object |
+| `acl.object` | python-grpc | no ACL methods: AsyncGrpcClient has only get_object and delete_object |
+| `acl.entities` | python-grpc | no ACL methods: AsyncGrpcClient has only get_object and delete_object |
 | `iam.get_set` | dart | no IAM methods on Storage or Bucket |
 | `iam.etag_conflict` | dart | no IAM methods on Storage or Bucket |
 | `iam.conditions` | dart | no IAM methods on Storage or Bucket |
 | `iam.test_permissions` | dart | no IAM methods on Storage or Bucket |
 | `signed.v4_get` | dart | no URL or policy signing in the package |
+| `signed.v4_get` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#signUrl(BlobInfo, long, TimeUnit, Storage$SignUrlOption) |
+| `signed.v4_get` | python-grpc | signing is only in the HTTP client |
 | `signed.v4_put` | dart | no URL or policy signing in the package |
+| `signed.v4_put` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#signUrl(BlobInfo, long, TimeUnit, Storage$SignUrlOption) |
+| `signed.v4_put` | python-grpc | signing is only in the HTTP client |
 | `signed.v4_headers_query` | dart | no URL or policy signing in the package |
+| `signed.v4_headers_query` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#signUrl(BlobInfo, long, TimeUnit, Storage$SignUrlOption) |
+| `signed.v4_headers_query` | python-grpc | signing is only in the HTTP client |
 | `signed.v4_resumable` | dart | no URL or policy signing in the package |
+| `signed.v4_resumable` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#signUrl(BlobInfo, long, TimeUnit, Storage$SignUrlOption) |
+| `signed.v4_resumable` | python-grpc | signing is only in the HTTP client |
 | `signed.v4_delete` | dart | no URL or policy signing in the package |
+| `signed.v4_delete` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#signUrl(BlobInfo, long, TimeUnit, Storage$SignUrlOption) |
+| `signed.v4_delete` | python-grpc | signing is only in the HTTP client |
 | `signed.v2_get` | dart | no URL or policy signing in the package |
+| `signed.v2_get` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#signUrl(BlobInfo, long, TimeUnit, Storage$SignUrlOption) |
+| `signed.v2_get` | python-grpc | signing is only in the HTTP client |
 | `signed.v2_get` | rust | SignedUrlBuilder signs with GOOG4-RSA-SHA256 only |
 | `signed.expired` | dart | no URL or policy signing in the package |
+| `signed.expired` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#signUrl(BlobInfo, long, TimeUnit, Storage$SignUrlOption) |
+| `signed.expired` | python-grpc | signing is only in the HTTP client |
 | `signed.url_styles` | dart | no URL or policy signing in the package |
+| `signed.url_styles` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#signUrl(BlobInfo, long, TimeUnit, Storage$SignUrlOption) |
+| `signed.url_styles` | python-grpc | signing is only in the HTTP client |
 | `signed.post_policy` | dart | no URL or policy signing in the package |
+| `signed.post_policy` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#generateSignedPostPolicyV4(BlobInfo, long, TimeUnit, PostPolicyV4$PostFieldsV4, PostPolicyV4$PostConditionsV4, Storage$PostPolicyV4Option) |
+| `signed.post_policy` | python-grpc | signing is only in the HTTP client |
+| `notification.crud` | cpp-grpc | CreateNotification, GetNotification, ListNotifications and DeleteNotification are kUnimplemented in the gRPC client |
 | `notification.crud` | dart | no notification methods on Storage or Bucket |
+| `notification.crud` | go-grpc | not in the gRPC client ("method is not currently supported") |
+| `notification.crud` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#createNotification(String, NotificationInfo) |
+| `notification.crud` | python-grpc | not in the gRPC clients: AsyncGrpcClient has only get_object and delete_object |
 | `notification.crud` | rust | no notification calls in Storage or StorageControl |
+| `hmac.crud` | cpp-grpc | CreateHmacKey, GetHmacKey, ListHmacKeys, UpdateHmacKey and DeleteHmacKey are kUnimplemented in the gRPC client |
 | `hmac.crud` | dart | no HMAC key methods on Storage |
+| `hmac.crud` | go-grpc | not in the gRPC client ("method is not currently supported") |
+| `hmac.crud` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#createHmacKey |
+| `hmac.crud` | python-grpc | not in the gRPC clients: AsyncGrpcClient has only get_object and delete_object |
 | `hmac.crud` | rust | no HMAC key calls in Storage or StorageControl |
+| `project.service_account` | cpp-grpc | GetServiceAccount is kUnimplemented in the gRPC client |
 | `project.service_account` | dart | no method for projects.serviceAccount.get |
+| `project.service_account` | go-grpc | not in the gRPC client ("method is not currently supported") |
+| `project.service_account` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#getServiceAccount |
+| `project.service_account` | python-grpc | not in the gRPC clients: AsyncGrpcClient has only get_object and delete_object |
 | `project.service_account` | rust | no service account call in Storage or StorageControl |
-| `batch.requests` | cpp | no batch API in storage::Client; DeleteByPrefix sends one request per object |
+| `batch.requests` | cpp-grpc, cpp | no batch API in storage::Client; DeleteByPrefix sends one request per object |
 | `batch.requests` | dart, rust | no batch support |
-| `batch.requests` | go | no batch API in the storage package |
+| `batch.requests` | go-grpc, go | no batch API in the storage package |
+| `batch.requests` | java-grpc | UnsupportedOperationException, not in the gRPC transport: Storage#batch() |
 | `batch.requests` | node | no batch class or option among the exports; Bucket.deleteFiles sends one request per object |
 | `batch.requests` | php | no batch API: no method of StorageClient or Bucket combines calls, Connection\Rest sends one HTTP request per call |
+| `batch.requests` | python-grpc | not in the gRPC clients: AsyncGrpcClient has only get_object and delete_object |
 | `batch.requests` | ruby | google-cloud-storage has no batch method (only the generated google-apis-storage_v1 underneath does) |
-| `transfer.upload_many` | cpp | no helper for many files; ParallelUploadFile uploads one file in pieces |
+| `transfer.upload_many` | cpp-grpc, cpp | no helper for many files; ParallelUploadFile uploads one file in pieces |
 | `transfer.upload_many` | csharp | no transfer manager or bulk helper in Google.Cloud.Storage.V1 |
 | `transfer.upload_many` | dart | no transfer helpers |
-| `transfer.upload_many` | go | transfermanager has only a Downloader |
+| `transfer.upload_many` | go-grpc, go | transfermanager has only a Downloader |
+| `transfer.upload_many` | python-grpc | transfer_manager works with the HTTP client only |
 | `transfer.upload_many` | ruby | no parallel transfer helper in the gem |
 | `transfer.upload_many` | rust | no helper for several files |
-| `transfer.download_many` | cpp | no helper for many files, only DownloadToFile for a single one |
+| `transfer.download_many` | cpp-grpc, cpp | no helper for many files, only DownloadToFile for a single one |
 | `transfer.download_many` | csharp | no transfer manager or bulk helper in Google.Cloud.Storage.V1 |
 | `transfer.download_many` | dart | no transfer helpers |
+| `transfer.download_many` | python-grpc | transfer_manager works with the HTTP client only |
 | `transfer.download_many` | ruby | no parallel transfer helper in the gem |
 | `transfer.download_many` | rust | no helper for several files |
 | `transfer.chunked_upload` | csharp | no transfer manager or bulk helper in Google.Cloud.Storage.V1; uploads are always one sequential resumable session |
 | `transfer.chunked_upload` | dart | no transfer helpers |
+| `transfer.chunked_upload` | go | gRPC only, see go-grpc |
+| `transfer.chunked_upload` | python-grpc | transfer_manager works with the HTTP client only |
 | `transfer.chunked_upload` | ruby | no XML multipart or parallel composite upload in the gem |
 | `transfer.chunked_download` | csharp | no transfer manager or bulk helper in Google.Cloud.Storage.V1; DownloadObject is a single request |
 | `transfer.chunked_download` | dart | no transfer helpers |
 | `transfer.chunked_download` | ruby | no parallel ranged download in the gem |
-| `folder.crud` | dart | no folder methods on Storage or Bucket |
-| `folder.rename` | dart | no folder methods on Storage or Bucket |
-| `managed_folder.crud` | dart | no folder methods on Storage or Bucket |
+| `folder.crud` | cpp | gRPC only, see cpp-grpc |
+| `folder.crud` | dart | no folder methods on Storage or Bucket, and no storage control package for Dart on pub.dev |
+| `folder.crud` | go | gRPC only, see go-grpc |
+| `folder.crud` | java | gRPC only, see java-grpc |
+| `folder.crud` | python | gRPC only, see python-grpc |
+| `folder.rename` | cpp | gRPC only, see cpp-grpc |
+| `folder.rename` | dart | no folder methods on Storage or Bucket, and no storage control package for Dart on pub.dev |
+| `folder.rename` | go | gRPC only, see go-grpc |
+| `folder.rename` | java | gRPC only, see java-grpc |
+| `folder.rename` | python | gRPC only, see python-grpc |
+| `managed_folder.crud` | cpp | gRPC only, see cpp-grpc |
+| `managed_folder.crud` | dart | no folder methods on Storage or Bucket, and no storage control package for Dart on pub.dev |
+| `managed_folder.crud` | go | gRPC only, see go-grpc |
+| `managed_folder.crud` | java | gRPC only, see java-grpc |
+| `managed_folder.crud` | python | gRPC only, see python-grpc |
+| `client.emulator_env` | cpp-grpc | the gRPC client ignores STORAGE_EMULATOR_HOST; it reads CLOUD_STORAGE_EXPERIMENTAL_GRPC_TESTBENCH_ENDPOINT, which works with host:port |
 | `client.emulator_env` | cpp | the SDK ignores STORAGE_EMULATOR_HOST; it reads CLOUD_STORAGE_EMULATOR_ENDPOINT, which works with the same value |
+| `client.emulator_env` | java-grpc | STORAGE_EMULATOR_HOST is not read, the host stays https://storage.googleapis.com; setHost is needed |
 | `client.emulator_env` | java | STORAGE_EMULATOR_HOST is not read, the host stays https://storage.googleapis.com/; setHost is needed |
 | `client.emulator_env` | php | STORAGE_EMULATOR_HOST is not read anywhere in google/cloud-storage or cloud-core; the endpoint must be passed as apiEndpoint |
+| `client.emulator_env` | python-grpc | AsyncGrpcClient does not read STORAGE_EMULATOR_HOST |
 | `client.emulator_env` | ruby | the gem does not read STORAGE_EMULATOR_HOST; use the endpoint option or Storage.configure |
 | `client.emulator_env` | rust | neither the crate nor its transport reads STORAGE_EMULATOR_HOST, there is only with_endpoint |
 | `client.retry_download` | csharp | DownloadObject has no retry or resume (no RetryOptions in DownloadObjectOptions): a broken connection raises an exception; resuming by hand with Range was verified |
 | `client.retry_download` | node | createReadStream and download never resume: a connection dropped mid-body is reported as an error |
+| `folder.storage_layout` | cpp | gRPC only, see cpp-grpc |
+| `folder.storage_layout` | dart | no storageLayout method on Storage or Bucket, and no storage control package for Dart on pub.dev |
+| `folder.storage_layout` | go | gRPC only, see go-grpc |
+| `folder.storage_layout` | java | gRPC only, see java-grpc |
+| `folder.storage_layout` | python | gRPC only, see python-grpc |
+| `append.upload` | cpp | gRPC only, see cpp-grpc |
+| `append.upload` | csharp | no gRPC transport in Google.Cloud.Storage.V1, and Google.Cloud.Storage.Control.V2 has no object methods |
+| `append.upload` | dart | no gRPC transport in google_cloud_storage, and no gRPC storage package for Dart on pub.dev |
+| `append.upload` | go | gRPC only, see go-grpc |
+| `append.upload` | java | gRPC only, see java-grpc |
+| `append.upload` | node | no gRPC transport in @google-cloud/storage, and @google-cloud/storage-control has bucket methods only, no bidiWriteObject |
+| `append.upload` | php | no gRPC transport in google/cloud-storage, and google/cloud-storage-control has no object methods |
+| `append.upload` | python | gRPC only, see python-grpc |
+| `append.upload` | ruby | no gRPC transport in google-cloud-storage, and google-cloud-storage-control has no object methods |
+| `append.takeover` | cpp | gRPC only, see cpp-grpc |
+| `append.takeover` | csharp | no gRPC transport in Google.Cloud.Storage.V1, and Google.Cloud.Storage.Control.V2 has no object methods |
+| `append.takeover` | dart | no gRPC transport in google_cloud_storage, and no gRPC storage package for Dart on pub.dev |
+| `append.takeover` | go | gRPC only, see go-grpc |
+| `append.takeover` | java | gRPC only, see java-grpc |
+| `append.takeover` | node | no gRPC transport in @google-cloud/storage, and @google-cloud/storage-control has bucket methods only, no bidiWriteObject |
+| `append.takeover` | php | no gRPC transport in google/cloud-storage, and google/cloud-storage-control has no object methods |
+| `append.takeover` | python | gRPC only, see python-grpc |
+| `append.takeover` | ruby | no gRPC transport in google-cloud-storage, and google-cloud-storage-control has no object methods |
+| `read.multi_range` | cpp | gRPC only, see cpp-grpc |
+| `read.multi_range` | csharp | no gRPC transport in Google.Cloud.Storage.V1, and Google.Cloud.Storage.Control.V2 has no object methods |
+| `read.multi_range` | dart | no gRPC transport in google_cloud_storage, and no gRPC storage package for Dart on pub.dev |
+| `read.multi_range` | go | gRPC only, see go-grpc |
+| `read.multi_range` | java | gRPC only, see java-grpc |
+| `read.multi_range` | node | no gRPC transport in @google-cloud/storage, and @google-cloud/storage-control has bucket methods only, no bidiReadObject |
+| `read.multi_range` | php | no gRPC transport in google/cloud-storage, and google/cloud-storage-control has no object methods |
+| `read.multi_range` | python | gRPC only, see python-grpc |
+| `read.multi_range` | ruby | no gRPC transport in google-cloud-storage, and google-cloud-storage-control has no object methods |
 

@@ -288,16 +288,21 @@ FEATURE("list.soft_deleted") {
 }
 
 FEATURE("list.fields") {
-  auto range = client().ListObjects(filled("ls-fields", {"o"}), gcs::Fields("items(name,size),nextPageToken"));
+  auto range = client().ListObjects(filled("ls-fields", {"o"}), gcs::Fields(GRPC ? "objects.name,objects.size,next_page_token" : "items(name,size),nextPageToken"));
   auto const o = range.begin()->value();
   eq(o.name(), "o");
   eq(o.size(), 4U);
   CHECK(o.md5_hash().empty() && o.bucket().empty() && o.generation() == 0);
 }
 
-FEATURE("list.folders_as_prefixes", "the folder is created with a plain HTTP call, folders need the gRPC control client") {
+FEATURE("list.folders_as_prefixes") {
   auto const b = bucket("ls-folders", gcs::BucketMetadata().set_hierarchical_namespace({true}).set_iam_configuration({gcs::UniformBucketLevelAccess{true, {}}, {}}));
-  eq(http("POST", HOST + "/storage/v1/b/" + b + "/folders", R"({"name":"empty/"})", {{"Content-Type", "application/json"}}).code, 200);
+  if (GRPC) {
+    create_folder(b, "empty/");
+  } else {
+    note("the folder is created with a plain HTTP call, folders need the gRPC control client");
+    eq(http("POST", HOST + "/storage/v1/b/" + b + "/folders", R"({"name":"empty/"})", {{"Content-Type", "application/json"}}).code, 200);
+  }
   eq(list_all(b, gcs::Delimiter("/"), gcs::IncludeFoldersAsPrefixes(true)), Names{"prefix:empty/"});
 }
 

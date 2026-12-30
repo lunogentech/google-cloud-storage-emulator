@@ -5,7 +5,7 @@ WORKDIR /suite
 COPY go.mod go.sum ./
 RUN go get cloud.google.com/go/storage@v${SDK_VERSION#v} && go mod download
 # Compiles the dependencies in a layer of their own.
-RUN go build cloud.google.com/go/storage/transfermanager cloud.google.com/go/storage/dataflux cloud.google.com/go/storage/experimental
+RUN go build cloud.google.com/go/storage/transfermanager cloud.google.com/go/storage/control/apiv2 cloud.google.com/go/storage/dataflux cloud.google.com/go/storage/experimental
 COPY surface ./surface
 RUN go run ./surface > surface.txt
 COPY *.go ./

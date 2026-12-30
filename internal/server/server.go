@@ -1,4 +1,4 @@
-// Package server implements the Cloud Storage JSON and XML APIs over HTTP.
+// Package server implements the JSON, XML and gRPC APIs of Cloud Storage.
 package server
 
 import (
@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"google-cloud-storage-emulator/internal/discovery"
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/discovery"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 // Options configure a Server.
@@ -26,7 +26,7 @@ type Options struct {
 	DefaultSoftDelete time.Duration // soft delete policy of new buckets
 }
 
-// Server is an http.Handler emulating Cloud Storage.
+// Server is an http.Handler emulating Cloud Storage. gRPC is served on the same port.
 type Server struct {
 	opts Options
 	st   *store.Store
@@ -37,6 +37,9 @@ type Server struct {
 	mpus     map[string]*mpu
 	rewrites map[string]*rewrite
 	faults   []*fault
+
+	appenders map[string]*appender // by blob ID
+	grpc      http.Handler
 }
 
 // New creates a server on top of a store.
@@ -48,12 +51,13 @@ func New(st *store.Store, o Options) (*Server, error) {
 	o.ExternalURL = strings.TrimSuffix(o.ExternalURL, "/")
 	s := &Server{opts: o, st: st, doc: doc}
 	s.clear()
+	s.grpc = s.newGRPC()
 	return s, nil
 }
 
 func (s *Server) clear() {
 	s.sessions, s.mpus, s.rewrites = map[string]*session{}, map[string]*mpu{}, map[string]*rewrite{}
-	s.faults = nil
+	s.faults, s.appenders = nil, map[string]*appender{}
 }
 
 // Maintain purges expired data; call it periodically.
@@ -87,6 +91,10 @@ const (
 )
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if isGRPC(r) {
+		s.serveGRPC(w, r)
+		return
+	}
 	h := w.Header()
 	// Go drops query parameters with a raw semicolon, which V2 signed URLs contain.
 	r.URL.RawQuery = strings.ReplaceAll(r.URL.RawQuery, ";", "%3B")
@@ -99,7 +107,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.admin(w, r, path)
 		return
 	}
-	if f := s.takeFault(r); f != nil {
+	if f := s.takeFault(r.Method, r.URL.RequestURI()); f != nil {
 		if f.Status != 0 {
 			(&call{Server: s, w: w, r: r}).finish(nil, &store.Error{Code: f.Status, Reason: "injectedFault", Message: "Fault injected by a test."})
 			return
@@ -227,6 +235,10 @@ type call struct {
 	v    map[string]string // path parameters
 	q    url.Values
 	mode mode
+
+	clear     [][]string // fields a gRPC update replaces instead of merging
+	overwrite bool       // a gRPC rewrite has a resource for the destination
+	etag      string     // a gRPC update requires this one; HTTP writes ignore If-Match
 }
 
 // written is returned by handlers that produced the whole response themselves.
@@ -435,6 +447,13 @@ func (c *call) checkETag(etag string) error {
 	}
 	if v := c.r.Header.Get("If-None-Match"); v != "" && (v == "*" || v == etag) {
 		return store.NotModified
+	}
+	return nil
+}
+
+func (c *call) checkUpdate(etag string) error {
+	if c.etag != "" && c.etag != etag {
+		return store.PreconditionFailed()
 	}
 	return nil
 }

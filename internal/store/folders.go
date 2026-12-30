@@ -67,7 +67,7 @@ func (s *Store) CreateFolder(bucket, name string, managed, recursive bool) (*Fol
 		return nil, Invalid("Invalid folder name: '%s'", name)
 	}
 	if set[name] != nil {
-		return nil, Conflict("Conflict", "The folder you tried to create already exists.")
+		return nil, Conflict("FolderAlreadyExists", "The folder you tried to create already exists.")
 	}
 	if !managed {
 		if parent := name[:strings.LastIndex(name[:len(name)-1], "/")+1]; parent != "" && set[parent] == nil {
@@ -156,7 +156,7 @@ func (s *Store) DeleteFolder(bucket, name string, managed, allowNonEmpty, recurs
 			}
 		}
 	} else if !allowNonEmpty {
-		notEmpty := Conflict("Conflict", "The folder you tried to delete is not empty.")
+		notEmpty := Conflict("FolderNotEmpty", "The folder you tried to delete is not empty.")
 		for n, e := range b.objs {
 			if strings.HasPrefix(n, name) && e.live != nil {
 				return notEmpty
@@ -207,7 +207,7 @@ func (s *Store) RenameFolder(bucket, from, to string, c Conds) (*Folder, error) 
 		return nil, err
 	}
 	if set[to] != nil {
-		return nil, Conflict("Conflict", "The destination folder already exists.")
+		return nil, Conflict("FolderAlreadyExists", "The destination folder already exists.")
 	}
 	if strings.HasPrefix(to, from) {
 		return nil, Invalid("A folder cannot be renamed into itself.")

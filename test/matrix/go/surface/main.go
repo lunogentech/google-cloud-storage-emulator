@@ -16,7 +16,7 @@ import (
 const sdk = "cloud.google.com/go/"
 
 func main() {
-	for _, pkg := range []string{"storage", "storage/transfermanager", "storage/dataflux", "storage/experimental", "iam"} {
+	for _, pkg := range []string{"storage", "storage/control/apiv2", "storage/transfermanager", "storage/dataflux", "storage/experimental", "iam"} {
 		dir, err := exec.Command("go", "list", "-f", "{{.Dir}}", sdk+pkg).Output()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, pkg, err)

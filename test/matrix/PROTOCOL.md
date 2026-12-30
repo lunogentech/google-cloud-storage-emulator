@@ -17,9 +17,19 @@ Print one line per feature to stdout (diagnostics such as stack traces go to std
 | `na` | the SDK has **no public API** for it | what was looked for, e.g. "no matchGlob option in ObjectListOptions" |
 | `blocked` | the SDK has it, but it cannot work here | starts with a category, see below |
 
-Categories of `blocked`: `grpc:` only offered over gRPC. `client:` the SDK itself prevents use with
+Categories of `blocked`: `grpc:` needs a gRPC method the emulator does not have. `client:` the SDK itself prevents use with
 an emulator (e.g. hard-coded host). `infra:` needs real Google infrastructure.
 A wrong emulator response is a `fail`, never `blocked` or `na`.
+
+## HTTP and gRPC
+
+Libraries that can use either have two suites from the same sources and image: `go` and `go-grpc`. The second one runs
+with `MATRIX_TRANSPORT=grpc`: every feature goes through the library's gRPC client, and buckets are prefixed with
+`<lang>-grpc-`. What a transport lacks is `na`, e.g. "not in the gRPC client (ErrUnimplemented)" or "gRPC only, see go-grpc".
+The control client (folders, storage layout) is gRPC only and tested in `<lang>-grpc`, or in the only suite of a language.
+gRPC is served in plain text on the port of the HTTP API. Faults work for it as well, `path` is matched
+against e.g. `/google.storage.v2.Storage/ReadObject?bucket=projects/_/buckets/go-grpc-retry`, the decoded
+`x-goog-request-params` header that clients send. A `status` is mapped to a gRPC code (503: UNAVAILABLE, 429: RESOURCE_EXHAUSTED).
 
 Never weaken an assertion to get a `pass`. When only a part of `expect` is possible, assert that part
 and add a `note`: `{"feature":"…","status":"pass","note":"no createdBefore condition in this SDK"}`.
@@ -48,7 +58,7 @@ The suite runs in a container built from `<lang>/Dockerfile`:
   points to the emulator, so it also works as credentials where the library honours it (not in Node.js and Ruby).
 - `POST /_emulator/faults` with `{"method":"GET","path":"/substring","status":503,"times":2}` makes the
   next matching requests fail. `"truncate":1000` instead of `status` cuts the response body after that
-  many bytes and closes the connection. Use a unique object name in `path`.
+  many bytes and closes the connection. Put the bucket name in `path`, all suites share the emulator.
 - `<bucket>.gcs:4443` and `<bucket>.storage.googleapis.com` address a bucket by host name, but do not
   resolve in the container. Connect to `gcs:4443` and send the generated host in the `Host` header.
 - `compose.yaml` has a service for the suite; a new language needs an entry there.

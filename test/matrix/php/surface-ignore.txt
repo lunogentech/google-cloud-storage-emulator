@@ -5,3 +5,6 @@ Lifecycle\.(getIterator|offset.*) # used as array access and foreach in config.l
 .*Iterator\.(next|rewind|valid) # used by every foreach
 SigningHelper\.(sign|v2Sign|v4Sign|v4PostPolicy) # internal class, used through signedUrl and generateSignedPostPolicyV4
 .*\.(expandUri|buildUriWithQuery|formatEncryptionHeaders) # helpers of the SDK in public traits, used by its own calls
+StorageControlClient\..*(Cache|[Ii]ntelligence).* # Anywhere Cache, Rapid Cache and Storage Intelligence are not in the emulator, it answers UNIMPLEMENTED
+StorageControlClient\.(getOperationsClient|locationName) # raw google.longrunning.Operations, the suite uses resumeOperation; names of other services
+StorageControlClient\.(addMiddleware|prependMiddleware|getServiceScopes|traitValidate|validateNotNull) # shared plumbing of google/gax, not about storage

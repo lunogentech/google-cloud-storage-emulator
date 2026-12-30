@@ -125,6 +125,8 @@ type Object struct {
 	KeySHA256           string // customer-supplied encryption key hash
 	KMSKey              string
 	BlobID              string
+	Unfinalized         bool      `json:",omitempty"` // can be appended to
+	Finalized           time.Time `json:",omitzero"`  // zero if it was when it was created
 	Attrs               Attrs
 	IAM                 Attrs
 }

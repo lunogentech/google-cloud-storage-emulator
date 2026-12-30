@@ -232,6 +232,7 @@ func oneLine(s string) string {
 
 func (s *suite) compareSurface() error {
 	lang, _, _ := strings.Cut(s.name, "@")
+	lang = strings.TrimSuffix(lang, "-grpc") // the same sources, run over gRPC
 	var src strings.Builder
 	var ignore []*regexp.Regexp
 	err := filepath.WalkDir(filepath.Join(dir, lang), func(p string, d fs.DirEntry, err error) error {

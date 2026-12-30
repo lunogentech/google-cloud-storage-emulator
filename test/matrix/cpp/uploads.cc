@@ -69,7 +69,7 @@ FEATURE("upload.stream") {
   eq(w.metadata().value().content_type(), "a/b");
   CHECK(!w.computed_hash().empty());
   eq(w.computed_hash(), w.received_hash());
-  CHECK(w.headers().count("content-type") == 1);
+  CHECK(w.headers().count(GRPC ? ":grpc-context-peer" : "content-type") == 1);
   eq(read(b, "o"), DATA);
   {  // the destructor finalizes the upload
     gcs::ObjectWriteStream moved, text = client().WriteObject(b, "text");
@@ -104,7 +104,7 @@ FEATURE("upload.resume") {
     return id;
   };
   auto const id = start("o");
-  auto w = gcs::Client(client_options()).WriteObject(b, "o", gcs::RestoreResumableUploadSession(id));
+  auto w = make_client(client_options()).WriteObject(b, "o", gcs::RestoreResumableUploadSession(id));
   eq(w.next_expected_byte(), half);
   write_all(w, DATA.substr(half));
   eq(w.metadata().value().content_type(), "a/b");
@@ -121,6 +121,7 @@ FEATURE("upload.resume") {
 }
 
 FEATURE("upload.session_uri") {
+  rest_only("the resumable_session_id of the gRPC client is an upload_id for WriteObject, not a URL");
   auto const b = bucket("up-session");
   auto w = client().WriteObject(b, "o", gcs::NewResumableUploadSession(), gcs::ContentType("a/b"));
   auto const url = w.resumable_session_id();

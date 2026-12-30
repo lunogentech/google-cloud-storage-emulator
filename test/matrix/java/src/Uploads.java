@@ -21,12 +21,15 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 class Uploads extends Support {
   static final int CHUNK = 256 * KB;
+  /** For the deprecated create methods with a stream. Over gRPC they set finish_write after 8 KiB, the size of their buffer. */
+  static final byte[] STREAMED = GRPC ? slice(DATA, 0, 8 * KB) : DATA;
 
   static InputStream unseekable(byte[] data) {
     return new FilterInputStream(new ByteArrayInputStream(data)) {
@@ -104,9 +107,9 @@ class Uploads extends Support {
       w.close();
       check(!w.isOpen(), "closed");
       eq(b.get("w").getContent(), DATA);
-      eq(b.create("legacy", unseekable(DATA), "a/b").getContent(), DATA);
-      eq(b.create("legacy2", unseekable(DATA), Bucket.BlobWriteOption.doesNotExist()).getContent(), DATA);
-      eq(gcs.create(blob(b, "legacy3").build(), unseekable(DATA), BlobWriteOption.disableGzipContent()).getContent(), DATA);
+      eq(b.create("legacy", unseekable(STREAMED), "a/b").getContent(), STREAMED);
+      eq(b.create("legacy2", unseekable(STREAMED), Bucket.BlobWriteOption.doesNotExist()).getContent(), STREAMED);
+      eq(gcs.create(blob(b, "legacy3").build(), unseekable(STREAMED), BlobWriteOption.disableGzipContent()).getContent(), STREAMED);
     });
 
     feature("upload.resumable_chunked", () -> {
@@ -120,12 +123,16 @@ class Uploads extends Support {
       BlobInfo done = writeSession(BlobWriteSessionConfigs.getDefault().withChunkSize(CHUNK), info, DATA, BlobWriteOption.doesNotExist());
       eq(tuple(done.getSize(), done.getContentType(), BlobWriteSessionConfigs.getDefault().getChunkSize()), tuple((long) DATA.length, "a/b", 16 * MB));
       var dir = Files.createTempDirectory("buffer");
-      for (var config : List.of(BlobWriteSessionConfigs.bufferToTempDirThenUpload(), BlobWriteSessionConfigs.bufferToDiskThenUpload(dir), BlobWriteSessionConfigs.bufferToDiskThenUpload(List.of(dir))))
-        writeSession(config, info, DATA);
-      eq(b.get("session").getContent(), DATA);
+      var configs = new ArrayList<>(List.of(BlobWriteSessionConfigs.bufferToTempDirThenUpload(), BlobWriteSessionConfigs.bufferToDiskThenUpload(dir), BlobWriteSessionConfigs.bufferToDiskThenUpload(List.of(dir))));
+      if (GRPC) {
+        var bidi = BlobWriteSessionConfigs.bidiWrite().withBufferSize(CHUNK);
+        eq(bidi.getBufferSize(), CHUNK);
+        configs.addAll(List.of(bidi, BlobWriteSessionConfigs.journaling(List.of(dir))));
+      }
+      for (var config : configs) eq(gcs.readAllBytes(writeSession(config, info, DATA).getBlobId()), DATA);
     });
 
-    feature("upload.resume", () -> {
+    httpOnly("upload.resume", () -> {
       Bucket b = bucket("up-resume");
       WriteChannel w = gcs.writer(blob(b, "o").setContentType("a/b").build());
       w.setChunkSize(CHUNK);
@@ -186,7 +193,7 @@ class Uploads extends Support {
       BlobInfo hex = blob(b, "hex").setMd5FromHexString(b.get("both").getMd5ToHexString()).setCrc32cFromHexString(b.get("both").getCrc32cToHexString()).build();
       eq(tuple(hex.getMd5(), hex.getCrc32c()), tuple(md5, crc));
       gcs.createFrom(hex, unseekable(DATA), CHUNK, BlobWriteOption.crc32cMatch(), BlobWriteOption.md5Match());
-      b.create("bucket", unseekable(DATA), Bucket.BlobWriteOption.md5Match(md5), Bucket.BlobWriteOption.crc32cMatch(crc));
+      b.create("bucket", unseekable(STREAMED), Bucket.BlobWriteOption.md5Match(base64(digest("MD5", STREAMED))), Bucket.BlobWriteOption.crc32cMatch(base64(crc32c(STREAMED))));
       eq(names(b.list()), List.of("both", "bucket", "hex"));
     });
 
@@ -195,8 +202,8 @@ class Uploads extends Support {
       BlobInfo bad = blob(b, "o").setMd5(base64(new byte[16])).setCrc32c("AAAAAA==").build();
       raises(400, () -> write(gcs.writer(bad, BlobWriteOption.md5Match()), DATA));
       raises(400, () -> write(gcs.writer(bad, BlobWriteOption.crc32cMatch()), DATA));
-      raises(400, () -> b.create("o", unseekable(DATA), Bucket.BlobWriteOption.md5Match(base64(new byte[16]))));
-      raises(400, () -> b.create("o", unseekable(DATA), Bucket.BlobWriteOption.crc32cMatch("AAAAAA==")));
+      raises(400, () -> b.create("o", unseekable(STREAMED), Bucket.BlobWriteOption.md5Match(base64(new byte[16]))));
+      raises(400, () -> b.create("o", unseekable(STREAMED), Bucket.BlobWriteOption.crc32cMatch("AAAAAA==")));
       eq(b.get("o"), null);
     });
 

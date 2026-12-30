@@ -137,5 +137,9 @@
   {"id": "client.error_details", "area": "Client behaviour", "title": "Error details", "expect": "code, reason and message of the API error are exposed"},
   {"id": "client.retry", "area": "Client behaviour", "title": "Automatic retry", "expect": "two injected 503 responses are retried transparently"},
   {"id": "client.retry_download", "area": "Client behaviour", "title": "Retry of a broken download", "expect": "connection dropped mid-body; SDK resumes and content is intact"},
-  {"id": "client.concurrency", "area": "Client behaviour", "title": "Concurrent use", "expect": "20 parallel uploads and downloads through one client"}
+  {"id": "client.concurrency", "area": "Client behaviour", "title": "Concurrent use", "expect": "20 parallel uploads and downloads through one client"},
+  {"id": "folder.storage_layout", "area": "Folders", "title": "Storage layout", "expect": "location, locationType and the hierarchical namespace setting of a bucket are returned"},
+  {"id": "append.upload", "area": "Appendable objects and streams", "title": "Appendable upload", "expect": "in a bucket of storage class RAPID, data is readable after a flush while the object has no finalize time; finalizing sets it, the content is complete"},
+  {"id": "append.takeover", "area": "Appendable objects and streams", "title": "Continue an unfinalized object", "expect": "an upload closed without finalizing is opened again by generation, reports the persisted size and is completed"},
+  {"id": "read.multi_range", "area": "Appendable objects and streams", "title": "Several ranges over one stream", "expect": "ranges including one from the end arrive with the right bytes over one open object; a range beyond the end fails with the SDK's out-of-range error"}
 ]

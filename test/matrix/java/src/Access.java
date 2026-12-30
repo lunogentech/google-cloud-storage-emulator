@@ -99,9 +99,9 @@ class Access extends Support {
       eq(gcs.updateAcl(b.getName(), Acl.of(JOE, Role.READER), payer).getRole(), Role.READER);
       eq(tuple(gcs.getAcl(b.getName(), JOE, payer).getRole(), Buckets.grants(gcs.listAcls(b.getName(), payer), JOE, Role.READER), gcs.deleteAcl(b.getName(), JOE, payer)),
           tuple(Role.READER, true, true));
-      b.toBuilder().setAcl(List.of(Acl.of(User.ofAllUsers(), Role.READER))).build().update();
+      fresh(b).toBuilder().setAcl(List.of(Acl.of(User.ofAllUsers(), Role.READER))).build().update();
       check(Buckets.grants(fresh(b).getAcl(), User.ofAllUsers(), Role.READER), "patched");
-      eq(b.toBuilder().setLabels(Map.of("k", "v")).build().update(BucketTargetOption.projection("noAcl")).getAcl(), null);
+      if (!GRPC) eq(b.toBuilder().setLabels(Map.of("k", "v")).build().update(BucketTargetOption.projection("noAcl")).getAcl(), null);
     });
 
     feature("acl.default_object", () -> {
@@ -126,7 +126,7 @@ class Access extends Support {
         public boolean delete(Entity e) { return o.deleteAcl(e); }
         public List<Acl> list() { return o.listAcls(); }
       });
-      o.toBuilder().setAcl(List.of(Acl.of(User.ofAllUsers(), Role.READER), Acl.of(JOE, Role.OWNER))).build().update();
+      o.reload().toBuilder().setAcl(List.of(Acl.of(User.ofAllUsers(), Role.READER), Acl.of(JOE, Role.OWNER))).build().update();
       check(Buckets.grants(o.reload().getAcl(), User.ofAllUsers(), Role.READER), "patched");
     });
 
@@ -186,7 +186,7 @@ class Access extends Support {
   private static void signedUrls() {
     var v4 = SignUrlOption.withV4Signature();
 
-    feature("signed.v4_get", () -> {
+    httpOnly("signed.v4_get", () -> {
       Bucket b = bucket("sig");
       Blob o = put(b, "a b+é");
       eq(http("GET", sign(o, v4, SignUrlOption.withPathStyle())).body(), bytes("data"));
@@ -195,7 +195,7 @@ class Access extends Support {
       check(text(http("GET", sign(BlobInfo.newBuilder(b.getName(), "").build(), v4)).body()).contains("<Key>"), "bucket listing");
     });
 
-    feature("signed.v4_put", () -> {
+    httpOnly("signed.v4_put", () -> {
       Bucket b = bucket("sig-put");
       BlobInfo o = blob(b, "o").setContentType("a/b").setMd5(base64(digest("MD5", bytes("x")))).build();
       String url = sign(o, v4, method(HttpMethod.PUT), SignUrlOption.withContentType(), SignUrlOption.withMd5());
@@ -203,7 +203,7 @@ class Access extends Support {
       eq(tuple(b.get("o").getContentType(), text(b.get("o"))), tuple("a/b", "x"));
     });
 
-    feature("signed.v4_headers_query", () -> {
+    httpOnly("signed.v4_headers_query", () -> {
       Bucket b = bucket("sig-hdr");
       BlobInfo o = blob(b, "o").build();
       var h = Map.of("x-goog-meta-k", "v");
@@ -214,7 +214,7 @@ class Access extends Support {
       eq(tuple(got.headers().firstValue("Content-Disposition").orElse(null), got.headers().firstValue("Content-Type").orElse(null)), tuple("attachment; filename=f", "q/r"));
     });
 
-    feature("signed.v4_resumable", () -> {
+    httpOnly("signed.v4_resumable", () -> {
       Bucket b = bucket("sig-res");
       var start = Map.of("x-goog-resumable", "start");
       String url = sign(blob(b, "o").build(), v4, method(HttpMethod.POST), SignUrlOption.withExtHeaders(start));
@@ -228,19 +228,19 @@ class Access extends Support {
       eq(b.get("o").getContent(), DATA);
     });
 
-    feature("signed.v4_delete", () -> {
+    httpOnly("signed.v4_delete", () -> {
       Blob o = put(bucket("sig-del"), "o");
       eq(http("DELETE", sign(o, v4, method(HttpMethod.DELETE))).statusCode(), 204);
       eq(o.exists(), false);
     });
 
-    feature("signed.v2_get", () -> {
+    httpOnly("signed.v2_get", () -> {
       Blob o = put(bucket("sig-v2"), "o");
       eq(http("GET", sign(o, SignUrlOption.withV2Signature())).body(), bytes("data"));
       eq(http("GET", sign(o)).body(), bytes("data"));
     });
 
-    feature("signed.expired", () -> {
+    httpOnly("signed.expired", () -> {
       Blob o = put(bucket("sig-exp"), "o");
       String url = gcs.signUrl(o, 1, TimeUnit.SECONDS, v4, SignUrlOption.signWith(signer), SignUrlOption.withHostName(HOST)).toString();
       Thread.sleep(2200);
@@ -255,7 +255,7 @@ class Access extends Support {
       eq(http("GET", late.getService().signUrl(o, 5, TimeUnit.MINUTES, v4, SignUrlOption.signWith(signer), SignUrlOption.withHostName(HOST)).toString()).statusCode(), 400);
     });
 
-    feature("signed.url_styles", "the bucket-bound host name is only generated; it needs DNS and a load balancer to be served", () -> {
+    httpOnly("signed.url_styles", "the bucket-bound host name is only generated; it needs DNS and a load balancer to be served", () -> {
       Blob o = put(bucket("sig-style"), "o");
       for (var version : List.of(v4, SignUrlOption.withV2Signature())) {
         URI url = URI.create(sign(o, version, SignUrlOption.withVirtualHostedStyle()));
@@ -272,7 +272,7 @@ class Access extends Support {
       eq(UriScheme.HTTP.getScheme(), URI.create(HOST).getScheme());
     });
 
-    feature("signed.post_policy", () -> {
+    httpOnly("signed.post_policy", () -> {
       Bucket b = bucket("sig-post");
       var fields = PostFieldsV4.newBuilder().setCustomMetadataField("k", "v").setContentType("a/b").setCacheControl("no-cache").setContentDisposition("inline").setAcl("public-read")
           .setSuccessActionStatus(201).build();

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,9 +15,12 @@ import (
 	"time"
 
 	"cloud.google.com/go/storage"
+	control "cloud.google.com/go/storage/control/apiv2"
+	"cloud.google.com/go/storage/control/apiv2/controlpb"
 	"cloud.google.com/go/storage/dataflux"
 	"cloud.google.com/go/storage/transfermanager"
 	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
 )
 
 type (
@@ -241,7 +243,9 @@ func init() {
 			eq([]any{r.Attrs.Size, r.Attrs.ContentType, r.Attrs.Generation, r.Attrs.Metageneration, r.Attrs.CRC32C},
 				[]any{a.Size, "a/b", a.Generation, int64(1), crc(data)})
 			eq([]any{r.Size(), r.ContentType(), r.CacheControl(), r.ContentEncoding()}, []any{a.Size, "a/b", "no-store", ""})
-			if c == client { // the JSON API does not send these
+			if overGRPC {
+				eq(r.Metadata(), meta{"key": "v"})
+			} else if c == client { // the JSON API does not send these
 				assert(must(r.LastModified()).Sub(a.Updated).Abs() < 2*time.Second, "Last-Modified %v", r.Attrs.LastModified)
 				eq(r.Metadata(), meta{"Key": "v"}) // the SDK returns canonical header names
 			}
@@ -298,7 +302,7 @@ func init() {
 			r = must(o.NewRangeReader(ctx, 0, 0)) // a HEAD request over the XML API
 			eq(must(slurp(r, nil)), "")
 			eq(r.Attrs.Size, 10)
-			_, err := o.NewRangeReader(ctx, 10, -1)
+			_, err := o.NewRangeReader(ctx, 11, -1) // over gRPC, a read from the very end is empty
 			fails(err, 416)
 		}
 	})
@@ -336,7 +340,7 @@ func init() {
 	})
 
 	gz := func(w *storage.Writer) { w.ContentType, w.ContentEncoding = "text/plain", "gzip" }
-	feature("download.gzip_transcoded", func(ctx context.Context) {
+	overHTTP("gRPC has no transcoding, the stored bytes are returned", "download.gzip_transcoded", func(ctx context.Context) {
 		o := bucket(ctx, "down-gz", nil).Object("o")
 		put(ctx, o, gzipped(data), gz)
 		for _, c := range []*storage.Client{client, jsonClient} {
@@ -357,22 +361,16 @@ func init() {
 	feature("download.checksum", func(ctx context.Context) {
 		o := bucket(ctx, "down-sum", nil).Object("o")
 		put(ctx, o, "hello")
-		// Damaging the body on its way shows that the validation is on.
-		damaging := transport(func(r *http.Request) (*http.Response, error) {
-			res, err := http.DefaultTransport.RoundTrip(r)
-			if err == nil {
-				res.Body = struct {
-					io.Reader
-					io.Closer
-				}{io.MultiReader(strings.NewReader("J"), io.NewSectionReader(strings.NewReader("hello"), 1, 4)), res.Body}
-			}
-			return res, err
-		})
-		for _, opt := range [][]*storage.Client{{client, intercepted(ctx, damaging, storage.WithXMLReads())}, {jsonClient, intercepted(ctx, damaging, storage.WithJSONReads())}} {
-			eq(get(ctx, via(opt[0], o)), "hello")
-			_, err := read(ctx, via(opt[1], o))
-			assert(err != nil && strings.Contains(err.Error(), "bad CRC on read"), "damaged download: %v", err)
-			eq(must(slurp(via(opt[1], o).NewReader(ctx, storage.WithDisableReaderChecksum()))), "Jello")
+		clients := map[*storage.Client][]option.ClientOption{client: {storage.WithXMLReads()}, jsonClient: {storage.WithJSONReads()}}
+		if overGRPC {
+			clients = map[*storage.Client][]option.ClientOption{client: nil, bareClient: {storage.WithGRPCBidiReads()}}
+		}
+		for good, opt := range clients {
+			bad := damaged(ctx, opt...)
+			eq(get(ctx, via(good, o)), "hello")
+			_, err := read(ctx, via(bad, o))
+			assert(err != nil && strings.Contains(err.Error(), "bad CRC on"), "damaged download: %v", err)
+			eq(must(slurp(via(bad, o).NewReader(ctx, storage.WithDisableReaderChecksum()))), "Jello")
 		}
 	})
 
@@ -408,11 +406,11 @@ func init() {
 		o := bucket(ctx, "obj-get", nil).Object("o")
 		gen := put(ctx, o, "data").Generation
 		a := must(o.Attrs(ctx))
-		eq([]any{a.Bucket, a.Name, a.Generation, a.Metageneration, a.Size, a.StorageClass}, []any{"go-obj-get", "o", gen, int64(1), int64(4), "STANDARD"})
-		assert(a.Etag != "" && !a.Updated.IsZero() && time.Since(a.Created).Abs() < time.Minute, "%+v", a)
-		assert(strings.Contains(a.MediaLink, "go-obj-get/o/o?generation="), "mediaLink %q", a.MediaLink)
+		eq([]any{a.Bucket, a.Name, a.Generation, a.Metageneration, a.Size, a.StorageClass}, []any{prefix + "obj-get", "o", gen, int64(1), int64(4), "STANDARD"})
+		assert((a.Etag != "" || overGRPC) && !a.Updated.IsZero() && time.Since(a.Created).Abs() < time.Minute, "%+v", a)
+		assert(overGRPC || strings.Contains(a.MediaLink, prefix+"obj-get/o/o?generation="), "mediaLink %q", a.MediaLink)
 		assert(a.Owner != "" && len(a.ACL) > 0, "projection full: owner %q, ACL %+v", a.Owner, a.ACL)
-	}, "ObjectAttrs has no ID, bucket, name and generation are asserted instead")
+	}, "ObjectAttrs has no ID, bucket, name and generation are asserted instead; no etag and mediaLink over gRPC")
 
 	feature("object.exists", func(ctx context.Context) {
 		b := bucket(ctx, "obj-exists", nil)
@@ -491,6 +489,12 @@ func init() {
 		eq(values(), meta{"dept": "hr", "tier": "1"})
 		must(o.Update(ctx, attrsUpdate{Contexts: withContexts("dept", "it", "new", "2")}))
 		eq(values(), meta{"dept": "it", "tier": "1", "new": "2"})
+		if overGRPC {
+			c := must(control.NewStorageControlClient(ctx, plaintext()...))
+			full := must(c.ViewObjectFullContext(ctx, &controlpb.ViewObjectFullContextRequest{Name: "projects/_/buckets/" + o.BucketName() + "/objects/o", ContextKey: "dept"}))
+			eq([]any{full.Type, full.Key, full.Value, full.CreateTime != nil}, []any{controlpb.ObjectFullContext_CUSTOM, "dept", "it", true})
+			check(c.Close())
+		}
 		remove := &storage.ObjectContexts{Custom: map[string]storage.ObjectCustomContextPayload{"tier": {Delete: true}}}
 		must(o.Update(ctx, attrsUpdate{Contexts: remove}))
 		eq(values(), meta{"dept": "it", "new": "2"})
@@ -521,9 +525,16 @@ func init() {
 		return b
 	}
 
+	var notes []string
+	if overGRPC {
+		notes = []string{"without the dataflux package: it cancels the slower of two listings, but does not recognise the gRPC code CANCELED and fails at random"}
+	}
 	feature("list.all", func(ctx context.Context) {
 		b := filled(ctx, "ls", "b", "a/2", "a/1", "A", "dir/")
 		eq(list(ctx, b, nil), []string{"A", "a/1", "a/2", "b", "dir/"})
+		if overGRPC {
+			return
+		}
 		lister := dataflux.NewLister(client, &dataflux.ListerInput{BucketName: b.BucketName(), Parallelism: 2, BatchSize: 2, SkipDirectoryObjects: true})
 		defer lister.Close()
 		var got []string
@@ -537,7 +548,7 @@ func init() {
 		}
 		slices.Sort(got) // the parallel listing has no order
 		eq(got, []string{"A", "a/1", "a/2", "b"})
-	})
+	}, notes...)
 
 	feature("list.prefix", func(ctx context.Context) {
 		eq(list(ctx, filled(ctx, "ls-prefix", "a/1", "a/2", "b"), &storage.Query{Prefix: "a/"}), []string{"a/1", "a/2"})
@@ -603,17 +614,20 @@ func init() {
 		b := filled(ctx, "ls-fields", "o")
 		q := &storage.Query{}
 		check(q.SetAttrSelection([]string{"Name", "Size"}))
-		eq(*must(b.Objects(ctx, q).Next()), storage.ObjectAttrs{Name: "o", Size: 4, MD5: []byte{}})
+		only := *must(b.Objects(ctx, q).Next())
+		eq(len(only.MD5), 0)
+		only.MD5 = nil
+		eq(only, storage.ObjectAttrs{Name: "o", Size: 4})
 		q = &storage.Query{Projection: storage.ProjectionNoACL}
 		eq(q.Projection.String(), "noAcl")
 		a := must(b.Objects(ctx, q).Next())
-		assert(a.ACL == nil && a.Owner == "" && a.Etag != "", "projection noAcl: %+v", a)
+		assert(a.ACL == nil && a.Owner == "" && a.StorageClass != "", "projection noAcl: %+v", a)
 		assert(len(must(b.Objects(ctx, nil).Next()).ACL) > 0, "projection full: no ACL")
 	})
 
 	feature("list.folders_as_prefixes", func(ctx context.Context) {
 		b := hnsBucket(ctx, "ls-folders")
-		code, _, body := do("POST", host+"/storage/v1/b/go-ls-folders/folders", `{"name":"empty/"}`, "Content-Type: application/json")
+		code, _, body := do("POST", host+"/storage/v1/b/"+b.BucketName()+"/folders", `{"name":"empty/"}`, "Content-Type: application/json")
 		assert(code == 200, "HTTP %d %s", code, body)
 		eq(list(ctx, b, &storage.Query{Delimiter: "/", IncludeFoldersAsPrefixes: true}), []string{"prefix:empty/"})
 	}, "the folder is created with a plain HTTP call, folders need the gRPC control client")

@@ -1,5 +1,3 @@
-Storage\.(blobReadSession|blobAppendableUpload) # gRPC transport only, the HTTP client throws UnsupportedOperationException
-BlobWriteSessionConfigs\.(bidiWrite|journaling) # gRPC transport only
 Bucket\.Builder\.clear(GoogleManaged|CustomerManaged|CustomerSupplied)EncryptionEnforcementConfig # does not mark the field as changed, update() sends nothing; the suite sets null instead
 PostPolicyV4\..*\.(setContentLength|addContentLengthCondition) # deprecated, the SDK does nothing in them
 (Blob|BlobInfo)\.Builder\.setTimeStorageClassUpdated(OffsetDateTime)? # output-only field, set by the SDK from responses
@@ -11,10 +9,15 @@ HmacKey\.(HmacKeyMetadata\.)?Builder\.set.* # HMAC keys are made by the service,
 BaseServiceException\..* # nested classes with which the SDK makes its exceptions
 StorageException\.(translate|translateAndThrow) # converters of the SDK, run by every failing call
 StorageException\.getDebugInfo # error field debugInfo, not in the official description of errors
-Storage\.(BlobField|BucketField)\.(getGrpcName|stripPrefix) # gRPC names and an internal helper
-HttpStorageOptions\.HttpStorageDefaults\..* # default factories read by the SDK's builder
-(HttpStorageOptions|StorageOptions)\.(getDefaultInstance|getUnauthenticatedInstance|defaults|getDefaultProjectId) # look up the machine's project and credentials and always use the public endpoint
-(HttpStorageOptions|StorageOptions)\.getAppEngineAppId # App Engine only
-(HttpStorageOptions|StorageOptions)\.(getFromServiceLoader|newInstance|getRpc|getGoogApiClientLibName) # internal plumbing for all Google Cloud SDKs
-(HttpStorageOptions|StorageOptions)\.hasValidUniverseDomain # compares domains of the credentials, sends no storage request
-(HttpStorageOptions|StorageOptions|ServiceOptions)\.Builder\.setServiceRpcFactory # replaces the HTTP layer under test
+Storage\.(BlobField|BucketField)\.stripPrefix # an internal helper
+(HttpStorageOptions\.Http|GrpcStorageOptions\.Grpc)StorageDefaults\..* # default factories read by the SDK's builder
+(HttpStorageOptions|GrpcStorageOptions|StorageOptions)\.(getDefaultInstance|getUnauthenticatedInstance|defaults|getDefaultProjectId) # look up the machine's project and credentials and always use the public endpoint
+(HttpStorageOptions|GrpcStorageOptions|StorageOptions)\.getAppEngineAppId # App Engine only
+(HttpStorageOptions|GrpcStorageOptions|StorageOptions)\.(getFromServiceLoader|newInstance|getRpc|getGoogApiClientLibName) # internal plumbing for all Google Cloud SDKs
+(HttpStorageOptions|GrpcStorageOptions|StorageOptions)\.hasValidUniverseDomain # compares domains of the credentials, sends no storage request
+(HttpStorageOptions|GrpcStorageOptions|StorageOptions|ServiceOptions)\.Builder\.setServiceRpcFactory # replaces the layer under test
+GrpcStorageOptions\.Builder\.setTerminationAwaitDuration # deprecated form of setTerminationAwaitJavaTimeDuration with a type of threetenbp
+StorageControlClient\.\w*(AnywhereCache|RapidCache|Intelligence|FindingSummary)\w*(\..*)? # caches and Storage Intelligence are not emulated (UNIMPLEMENTED)
+StorageControlClient\.updateManagedFolder # changes only the configuration of rapid caches
+StorageControlClient\.(\w+Callable|List\w+\.create(Page)?Async) # other forms of the same calls, and constructors of the pages for the SDK itself
+StorageControlClient\.(awaitTermination|isShutdown|isTerminated|shutdownNow|getSettings|getStub|getOperationsClient|getHttpJsonOperationsClient) # nothing to do with the server

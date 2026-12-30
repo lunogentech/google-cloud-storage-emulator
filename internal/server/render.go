@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"google-cloud-storage-emulator/internal/discovery"
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/discovery"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
@@ -101,7 +101,11 @@ func (s *Server) renderObject(base string, b *store.Bucket, o *store.Object, ful
 		m["restoreToken"] = o.RestoreToken
 	}
 	setTime(m, "timeCreated", o.Created)
-	setTime(m, "timeFinalized", o.Created)
+	if !o.Finalized.IsZero() {
+		setTime(m, "timeFinalized", o.Finalized)
+	} else if !o.Unfinalized {
+		setTime(m, "timeFinalized", o.Created)
+	}
 	setTime(m, "updated", o.Updated)
 	setTime(m, "timeStorageClassUpdated", o.StorageClassUpdated)
 	setTime(m, "timeDeleted", o.Deleted)

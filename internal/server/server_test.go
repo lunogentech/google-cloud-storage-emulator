@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"google-cloud-storage-emulator/internal/discovery"
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/discovery"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 type env struct {
@@ -44,7 +44,11 @@ func start(t *testing.T, dir string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hs := httptest.NewServer(s)
+	hs := httptest.NewUnstartedServer(s)
+	hs.Config.Protocols = &http.Protocols{}
+	hs.Config.Protocols.SetHTTP1(true)
+	hs.Config.Protocols.SetUnencryptedHTTP2(true)
+	hs.Start()
 	t.Cleanup(hs.Close)
 	e.url = hs.URL
 	return e
@@ -254,6 +258,7 @@ func TestObjectLifecycle(t *testing.T) {
 		e.want(200, "GET", p+q, "", "If-Match", etag)
 		e.want(412, "GET", p+q, "", "If-Match", "nope")
 	}
+	e.want(200, "PATCH", p, "{}", "If-Match", "nope") // only for reads
 	e.want(412, "DELETE", p+"?ifMetagenerationMatch=99", "")
 	e.want(204, "DELETE", p, "")
 	e.want(404, "GET", p, "")

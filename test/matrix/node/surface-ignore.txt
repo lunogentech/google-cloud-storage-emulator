@@ -5,3 +5,9 @@ Channel\.stop # as Bucket.createChannel
 File\.(shouldRetryBasedOnPreconditionAndIdempotencyStrat|getBufferFromReadable) # declared private
 TransferManager\.getPathsFromDirectory # declared private; used by uploadManyFiles with a directory
 CRC32C\.from(Buffer|String|Number) # declared private; reached through CRC32C.from
+StorageControlClient\..*(Cache|[Ii]ntelligence).* # Anywhere Cache, Rapid Cache and Storage Intelligence are not in the emulator, it answers UNIMPLEMENTED
+StorageControlClient\.match.*From.*Name # parse a resource name, no request involved; the ones for folders reject names of several levels ending with a slash
+StorageControlClient\.(cryptoKey|location)Path # format resource names of other services
+StorageControlClient\.(getOperation|listOperationsAsync|cancelOperation|deleteOperation) # raw google.longrunning.Operations, the suite uses checkRenameFolderProgress
+StorageControlClient\.check.*Progress # one of them is tested in folder.rename
+StorageControlClient\.(initialize|getProjectId|universeDomain) # connects lazily; project of the credentials; host of other clouds

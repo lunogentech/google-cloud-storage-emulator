@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Google;
+using Grpc.Core;
 
 static class Harness
 {
@@ -52,10 +53,10 @@ static class Harness
         return res;
     }
 
-    /// <summary>Emits the public members of an assembly; overrides are listed where they were first declared.</summary>
-    public static void Surface(Assembly sdk)
+    /// <summary>Emits the public members of an SDK's types; overrides are listed where they were first declared.</summary>
+    public static void Surface(params Type[] types)
     {
-        foreach (var type in sdk.GetExportedTypes())
+        foreach (var type in types)
         {
             var names = type.IsEnum ? Enum.GetNames(type) : type.GetMembers().Where(m => m is not (ConstructorInfo or Type) && Declared(m)).Select(m => m.Name);
             foreach (var name in names.Distinct()) Emit("surface", $"{type.FullName[(type.Namespace.Length + 1)..].Replace('+', '.')}.{name}");
@@ -66,7 +67,7 @@ static class Harness
             var method = m as MethodInfo ?? (m as PropertyInfo)?.GetMethod;
             if (m is MethodInfo { IsSpecialName: true }) return false;
             var first = method?.GetBaseDefinition().DeclaringType ?? m.DeclaringType;
-            return first != typeof(object) && (first == m.ReflectedType || first.Assembly != sdk);
+            return first != typeof(object) && (first == m.ReflectedType || first.Assembly != m.ReflectedType.Assembly);
         }
     }
 
@@ -96,6 +97,12 @@ static class Harness
     {
         var e = Throws<GoogleApiException>(run, what);
         return (int)e.HttpStatusCode == status ? e : throw new Exception($"got {(int)e.HttpStatusCode}, want {status} from {what}: {e.Error?.Message}");
+    }
+
+    public static void Fails(StatusCode code, Action run, [CallerArgumentExpression(nameof(run))] string what = null)
+    {
+        var e = Throws<RpcException>(run, what);
+        if (e.StatusCode != code) throw new Exception($"got {e.StatusCode}, want {code} from {what}: {e.Status.Detail}");
     }
 
     public static Task<GoogleApiException> FailsAsync(int status, Func<Task> run, [CallerArgumentExpression(nameof(run))] string what = null) =>

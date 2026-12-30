@@ -6,7 +6,6 @@
 package store
 
 import (
-	"bytes"
 	"io"
 	"maps"
 	"os"
@@ -69,7 +68,7 @@ func Open(o Options) (*Store, error) {
 	}
 	s.clear()
 	if s.dir == "" {
-		s.blobs = &memBackend{m: map[string]*bytes.Buffer{}}
+		s.blobs = &memBackend{m: map[string]*memBlob{}}
 		return s, nil
 	}
 	s.blobs = diskBackend{filepath.Join(s.dir, "blobs")}
@@ -409,6 +408,7 @@ type Put struct {
 	KMSKey         string
 	PredefinedACL  string
 	Conds          Conds
+	Appendable     bool              // the object is unfinalized, see ExtendObject
 	Verify         func(*Blob) error // checks the result of Compose, optional
 }
 
@@ -485,7 +485,7 @@ func (s *Store) put(p Put) (*Object, error) {
 		Bucket: p.Bucket, Name: p.Name, Generation: s.nextGen(), Metageneration: 1,
 		Size: p.Blob.Size, CRC32C: p.Blob.CRC32C, MD5: p.Blob.MD5, ComponentCount: p.ComponentCount,
 		Created: now, Updated: now, StorageClassUpdated: now,
-		KeySHA256: p.KeySHA256, KMSKey: kms, BlobID: p.Blob.ID, Attrs: attrs,
+		KeySHA256: p.KeySHA256, KMSKey: kms, BlobID: p.Blob.ID, Attrs: attrs, Unfinalized: p.Appendable,
 	}
 	s.refs[o.BlobID]++
 	s.link(b, o)
@@ -533,7 +533,7 @@ func (s *Store) OpenObject(bucket, name string, gen int64, c Conds) (*Object, Bl
 	if err := c.check(o.Generation, o.Metageneration); err != nil {
 		return o, nil, err
 	}
-	r, err := s.blobs.open(o.BlobID)
+	r, err := s.blobs.open(o.BlobID, o.Size)
 	return o, r, err
 }
 
@@ -589,13 +589,39 @@ func (s *Store) UpdateObject(bucket, name string, gen int64, c Conds, fn func(*B
 	if o.Attrs.Bool("eventBasedHold") && !n.Attrs.Bool("eventBasedHold") {
 		n.Attrs["_holdReleased"] = n.Updated.UTC().Format(time.RFC3339Nano)
 	}
-	e := b.objs[name]
+	s.replace(b, o, n)
+	return n, nil
+}
+
+// replace publishes n in place of o, a live or noncurrent version.
+func (s *Store) replace(b *bucketState, o, n *Object) {
+	e := b.objs[o.Name]
 	if e.live == o {
 		e.live = n
 	} else {
 		e.noncurrent[slices.Index(e.noncurrent, o)] = n
 	}
 	s.saveObject(b, n)
+}
+
+// ExtendObject publishes what was appended to an unfinalized object.
+func (s *Store) ExtendObject(o *Object, content *Blob, finalize bool) (*Object, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, err := s.bucket(o.Bucket)
+	if err != nil {
+		return nil, err
+	}
+	cur := b.find(o.Name, o.Generation)
+	if cur == nil {
+		return nil, noObject(o.Bucket, o.Name)
+	}
+	n := cur.clone()
+	n.Size, n.CRC32C = content.Size, content.CRC32C
+	if finalize {
+		n.Unfinalized, n.Finalized = false, s.now()
+	}
+	s.replace(b, cur, n)
 	return n, nil
 }
 

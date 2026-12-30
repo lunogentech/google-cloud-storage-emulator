@@ -1,5 +1,8 @@
 // google-cloud-cpp (google::cloud::storage) against the emulator: runner and helpers.
 #include "harness.h"
+#include "google/cloud/grpc_options.h"
+#include "google/cloud/storage/async/retry_policy.h"
+#include "google/cloud/storage/grpc_plugin.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -25,13 +28,29 @@ std::string big() {
 }
 }  // namespace
 
-std::string const HOST = env("STORAGE_EMULATOR_HOST"), HOST_PORT = HOST.substr(HOST.find("://") + 3), PROJECT = "cpp-project",
+bool const GRPC = env("MATRIX_TRANSPORT") == "grpc";
+std::string const HOST = env("STORAGE_EMULATOR_HOST"), HOST_PORT = HOST.substr(HOST.find("://") + 3), PROJECT = "cpp-project", PREFIX = GRPC ? "cpp-grpc-" : "cpp-",
                   SA = "/fixtures/service-account.json", DATA = big(), KMS = "projects/p/locations/us/keyRings/r/cryptoKeys/k";
 
 std::vector<Feature>& features() {
   static std::vector<Feature> list;
   return list;
 }
+
+std::map<std::string, void (*)()>& async_parts() {
+  static std::map<std::string, void (*)()> parts;
+  return parts;
+}
+
+void rest_only(std::string const& why) {
+  if (GRPC) throw NotAvailable(why);
+}
+void grpc_only() {
+  if (!GRPC) throw NotAvailable("gRPC only, see cpp-grpc");
+}
+
+thread_local std::string noted;
+void note(std::string const& text) { noted = text; }
 
 void failed(std::string const& what, int line) { throw std::runtime_error(what + " (line " + std::to_string(line) + ")"); }
 
@@ -40,27 +59,41 @@ void ok(Status const& status, int line) {
 }
 
 void fails(int http, Status const& status, int line) {
-  static std::map<int, StatusCode> const codes{{304, StatusCode::kFailedPrecondition}, {400, StatusCode::kInvalidArgument}, {403, StatusCode::kPermissionDenied},
-                                               {404, StatusCode::kNotFound},           {409, StatusCode::kAborted},         {412, StatusCode::kFailedPrecondition},
-                                               {503, StatusCode::kUnavailable}};
+  static std::multimap<int, StatusCode> const codes{
+      {304, GRPC ? StatusCode::kAborted : StatusCode::kFailedPrecondition}, {400, StatusCode::kInvalidArgument}, {403, StatusCode::kPermissionDenied}, {404, StatusCode::kNotFound},
+      {409, GRPC ? StatusCode::kAlreadyExists : StatusCode::kAborted}, {409, GRPC ? StatusCode::kFailedPrecondition : StatusCode::kAborted},
+      {412, StatusCode::kFailedPrecondition}, {416, StatusCode::kOutOfRange}, {503, StatusCode::kUnavailable}};
   // The exact HTTP status is only known when the error has details.
   auto const& details = status.error_info().metadata();
   auto const it = details.find("http_status_code");
-  bool const same = it != details.end() ? it->second == std::to_string(http) : status.code() == codes.at(http);
+  auto const range = codes.equal_range(http);
+  bool const same = it != details.end() ? it->second == std::to_string(http)
+                                        : std::any_of(range.first, range.second, [&](auto const& c) { return c.second == status.code(); });
   if (!same) failed("expected HTTP " + std::to_string(http) + ", got " + (std::ostringstream() << status).str(), line);
 }
 
 Options client_options() {
   return Options{}
-      .set<gcs::RestEndpointOption>(HOST)
+      .set<gcs::RestEndpointOption>(HOST)  // over gRPC still the base of links and signed URLs
+      .set<gc::EndpointOption>(HOST_PORT)
       .set<gc::UnifiedCredentialsOption>(gc::MakeInsecureCredentials())
       .set<gcs::ProjectIdOption>(PROJECT)
       .set<gcs::RetryPolicyOption>(gcs::LimitedErrorCountRetryPolicy(4).clone())
-      .set<gcs::BackoffPolicyOption>(gcs::ExponentialBackoffPolicy(10ms, 100ms, 2.0).clone());
+      .set<gcs::BackoffPolicyOption>(gcs::ExponentialBackoffPolicy(10ms, 100ms, 2.0).clone())
+      .set<gcs::AsyncRetryPolicyOption>(gcs::LimitedErrorCountAsyncRetryPolicy(4).clone())
+      .set<gc::GrpcNumChannelsOption>(4)
+      .set<gc::storage_experimental::EnableGrpcMetricsOption>(false);
 }
 
+gcs::Client make_client(Options options) { return GRPC ? gcs::MakeGrpcClient(std::move(options)) : gcs::Client(std::move(options)); }
+
 gcs::Client client() {
-  static gcs::Client const shared(client_options());
+  static gcs::Client const shared = make_client(client_options());
+  return shared;
+}
+
+gcs::AsyncClient async() {
+  static gcs::AsyncClient const shared(client_options());
   return shared;
 }
 
@@ -99,7 +132,11 @@ Response http(std::string const& method, std::string const& url, std::string con
   return r;
 }
 
-void fault(std::string const& json) { eq(http("POST", HOST + "/_emulator/faults", json).code, 204); }
+void fault(std::string const& bucket, std::string const& method, std::string const& path, std::string const& rpc, std::string const& effect) {
+  auto const target = GRPC ? "/google.storage.v2.Storage/" + rpc + "?bucket=projects/_/buckets/" + bucket : bucket + path;
+  auto const json = R"({"method":")" + (GRPC ? "POST" : method) + R"(","path":")" + target + "\"," + effect + "}";
+  eq(http("POST", HOST + "/_emulator/faults", json).code, 204);
+}
 
 std::string gzip(std::string const& data) {
   z_stream z{};
@@ -137,8 +174,11 @@ void emit(std::string const& kind, std::string const& value) {
 void run(Feature const& f) {
   auto status = f.status, text = f.text;
   auto const start = std::chrono::steady_clock::now();
+  noted.clear();
   try {
     if (f.run) f.run();
+    if (auto const more = async_parts().find(f.name); GRPC && more != async_parts().end()) more->second();
+    if (!noted.empty()) text = noted;
   } catch (NotAvailable const& e) {
     status = "na", text = e.what();
   } catch (std::exception const& e) {
@@ -153,10 +193,10 @@ void run(Feature const& f) {
 
 // Whether a client without an explicit endpoint reaches the emulator, see client.emulator_env.
 int probe() {
-  auto c = gcs::Client(Options{}
+  auto c = make_client(Options{}
                            .set<gc::UnifiedCredentialsOption>(gc::MakeInsecureCredentials())
                            .set<gcs::RetryPolicyOption>(gcs::LimitedErrorCountRetryPolicy(0).clone()));
-  auto const b = "cpp-env-" + std::to_string(getpid());
+  auto const b = PREFIX + "env-" + std::to_string(getpid());
   return c.CreateBucket(b, gcs::BucketMetadata()).ok() && c.InsertObject(b, "o", "data").ok() ? 0 : 1;
 }
 }  // namespace

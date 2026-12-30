@@ -7,3 +7,7 @@ PolicyV3\.(roles|add|remove|role|deep_dup) # marked @private, only raises: Polic
 .*\.(lazy\?|to_gs_url) # marked @private
 .*\.freeze # marked @private
 .*\.service=? # internal API
+Control::.*\.\w*(cache|intelligence)\w* # Anywhere Cache, Rapid Cache and Storage Intelligence are not in the emulator, it answers UNIMPLEMENTED
+Control\.storage_control_available\? # tells whether the versioned gem is installed
+Control::V2::StorageControl::Client\.(logger|storage_control_stub) # diagnostics, and the generated stub underneath
+Control::V2::StorageControl::Paths\.location_path # resource name for Storage Intelligence

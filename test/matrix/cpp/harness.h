@@ -1,5 +1,7 @@
 // Result reporting and helpers for the client matrix, see ../PROTOCOL.md.
+// The suites cpp and cpp-grpc are the same program; MATRIX_TRANSPORT decides which client it uses.
 #pragma once
+#include "google/cloud/storage/async/client.h"
 #include "google/cloud/storage/client.h"
 #include <chrono>
 #include <fstream>
@@ -51,6 +53,18 @@ struct Register {
 #define REGISTER_ARGS(name, note, ...) name, CONCAT(run_, __LINE__), note
 #define UNSUPPORTED(name, status, reason) static Register CONCAT(register_, __LINE__){name, status, reason}
 
+// ALSO_ASYNC("name") { ... } continues a feature with AsyncClient in cpp-grpc.
+std::map<std::string, void (*)()>& async_parts();
+#define ALSO_ASYNC(name)                                                                 \
+  static void CONCAT(run_, __LINE__)();                                                  \
+  [[maybe_unused]] static bool const CONCAT(added_, __LINE__) = async_parts().emplace(name, &CONCAT(run_, __LINE__)).second; \
+  static void CONCAT(run_, __LINE__)()
+
+extern bool const GRPC;                  // this is cpp-grpc
+void rest_only(std::string const& why);  // ends the feature as "na" in cpp-grpc
+void grpc_only();                        // ends the feature as "na" in cpp
+void note(std::string const& text);      // note of the running feature, for what only one transport lacks
+
 // ---- assertions ----
 
 template <class T, class = void>
@@ -93,7 +107,7 @@ void eq(A const& got, B const& want, int line = __builtin_LINE()) {
 
 void ok(Status const& status, int line = __builtin_LINE());
 
-// The call must have failed with this HTTP status.
+// The call must have failed with this HTTP status, or the gRPC codes Cloud Storage uses instead.
 void fails(int http, Status const& status, int line = __builtin_LINE());
 template <class T>
 void fails(int http, StatusOr<T> const& result, int line = __builtin_LINE()) {
@@ -102,16 +116,20 @@ void fails(int http, StatusOr<T> const& result, int line = __builtin_LINE()) {
 
 // ---- the emulator ----
 
-extern std::string const HOST, HOST_PORT, PROJECT, SA, DATA, KMS;
+extern std::string const HOST, HOST_PORT, PROJECT, PREFIX, SA, DATA, KMS;  // PREFIX is the one of bucket names
 constexpr std::size_t KB = 1024, MB = 1024 * KB;
 
 Options client_options();  // endpoint, anonymous credentials, project and quick retries
+gcs::Client make_client(Options options);
 gcs::Client client();      // a copy of one shared client; copies are cheap and safe to use in parallel
+gcs::AsyncClient async();  // gRPC only, shared as well
 
 template <class... O>
 std::string bucket(std::string const& name, gcs::BucketMetadata const& metadata = {}, O&&... options) {
-  return client().CreateBucket("cpp-" + name, metadata, std::forward<O>(options)...).value().name();
+  return client().CreateBucket(PREFIX + name, metadata, std::forward<O>(options)...).value().name();
 }
+
+void create_folder(std::string const& bucket, std::string const& id);  // gRPC only
 
 inline gcs::BucketMetadata fresh(std::string const& bucket) { return client().GetBucketMetadata(bucket).value(); }
 inline gcs::ObjectMetadata fresh(std::string const& bucket, std::string const& name) { return client().GetObjectMetadata(bucket, name).value(); }
@@ -176,7 +194,9 @@ struct Response {
   std::string body;
 };
 Response http(std::string const& method, std::string const& url, std::string const& body = "", Map const& headers = {});
-void fault(std::string const& json);
+// Makes requests for a bucket fail. The JSON API is matched by method and path after the bucket, gRPC by method name.
+// `effect` is JSON, e.g. "status":503,"times":2
+void fault(std::string const& bucket, std::string const& method, std::string const& path, std::string const& rpc, std::string const& effect);
 
 std::string gzip(std::string const& data);
 

@@ -18,3 +18,9 @@ PublicAccessPreventionUnspecified # deprecated, replaced by PublicAccessPreventi
 version_(major|minor|patch|pre_release)|x_goog_api_client # version numbers and a header value
 ObjectWriteStream::payload # raw response "for debugging only"
 CustomHeader::custom_header_name|PredefinedAcl::HeaderName|PolicyDocumentCondition::elements|TEAM_EDITORS # plain accessors and a constant
+StorageControlClient::\w*(AnywhereCache|RapidCache|Intelligence)\w* # caches and Storage Intelligence are not emulated (UNIMPLEMENTED)
+(AsyncReader|AsyncWriter|ObjectDescriptor)Connection::\w+|ReadPayload::(clear|reset|set)_\w+ # behind AsyncReader, AsyncWriter and ObjectDescriptor; public only for mocks
+ResumePolicy::\w+ # called by the resume loop of the client; the policies themselves are tested
+GrpcMetrics\w+Option # details of the metrics export to Cloud Monitoring, which is switched off
+DirectPathXdsOverInterconnectOption # network path inside Google Cloud
+Enable(Crc32c|MD5)ValidationOption # deprecated, replaced by the tested (Upload|Download)ChecksumValidationOption

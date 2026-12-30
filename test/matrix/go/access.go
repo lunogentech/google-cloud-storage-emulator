@@ -66,7 +66,11 @@ func init() {
 		}
 		check(a.Delete(ctx, user))
 		eq(role(ctx, a, user), "")
-		fails(a.Delete(ctx, user), 404)
+		if err := a.Delete(ctx, user); overGRPC { // the client edits the whole list
+			assert(err != nil && strings.Contains(err.Error(), "was not found"), "%v", err)
+		} else {
+			fails(err, 404)
+		}
 	}
 
 	feature("acl.bucket", func(ctx context.Context) { exercise(ctx, bucket(ctx, "acl", nil).ACL()) })
@@ -253,13 +257,13 @@ func init() {
 		o := signed("GET")
 		o.Style = storage.VirtualHostedStyle()
 		u := must(b.SignedURL("o", o))
-		rest, ok := strings.CutPrefix(u, "http://go-sig-style.gcs:4443")
+		rest, ok := strings.CutPrefix(u, "http://"+prefix+"sig-style.gcs:4443")
 		assert(ok, "URL %s", u)
-		fetch(host+rest, "data", "Host: go-sig-style.gcs:4443")
+		fetch(host+rest, "data", "Host: "+prefix+"sig-style.gcs:4443")
 		o = signed("GET")
 		o.Style, o.Hostname = storage.VirtualHostedStyle(), "storage.googleapis.com"
-		rest = strings.TrimPrefix(must(b.SignedURL("o", o)), "http://go-sig-style.storage.googleapis.com")
-		fetch(host+rest, "data", "Host: go-sig-style.storage.googleapis.com")
+		rest = strings.TrimPrefix(must(b.SignedURL("o", o)), "http://"+prefix+"sig-style.storage.googleapis.com")
+		fetch(host+rest, "data", "Host: "+prefix+"sig-style.storage.googleapis.com")
 		o = signed("GET")
 		o.Style = storage.PathStyle()
 		fetch(must(b.SignedURL("o", o)), "data")

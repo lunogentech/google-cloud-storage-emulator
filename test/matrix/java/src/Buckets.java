@@ -48,10 +48,10 @@ class Buckets extends Support {
 
   static void register() {
     feature("bucket.create", () -> {
-      Bucket b = gcs.create(BucketInfo.of("java-create"));
-      eq(tuple(b.getName(), b.getLocation(), b.getStorageClass(), b.getMetageneration()), tuple("java-create", "US", StorageClass.STANDARD, 1L));
+      Bucket b = gcs.create(BucketInfo.of(PREFIX + "create"));
+      eq(tuple(b.getName(), b.getLocation(), b.getStorageClass(), b.getMetageneration()), tuple(PREFIX + "create", "US", StorageClass.STANDARD, 1L));
       BucketInfo template = info("template").setStorageClass(StorageClass.valueOfStrict("NEARLINE")).build();
-      eq(gcs.create(template.toBuilder().setName("java-create-named").build()).getStorageClass(), StorageClass.NEARLINE);
+      eq(gcs.create(template.toBuilder().setName(PREFIX + "create-named").build()).getStorageClass(), StorageClass.NEARLINE);
     });
 
     feature("bucket.create_options", () -> {
@@ -75,22 +75,22 @@ class Buckets extends Support {
 
     feature("bucket.get", () -> {
       Bucket b = fresh(bucket("get"));
-      check(b.getGeneratedId() != null && b.getEtag() != null && b.getProject().signum() > 0 && b.getSelfLink() != null, "id, etag, project, selfLink");
+      check(b.getGeneratedId() != null && b.getEtag() != null && b.getProject().signum() > 0 && (GRPC || b.getSelfLink() != null), "id, etag, project, selfLink");
       check(Duration.between(b.getCreateTimeOffsetDateTime(), OffsetDateTime.now()).abs().toSeconds() < 60, "timeCreated");
       eq(b.getCreateTime(), b.getCreateTimeOffsetDateTime().toInstant().toEpochMilli());
       check(b.getUpdateTime() >= b.getCreateTime() && !b.getUpdateTimeOffsetDateTime().isBefore(b.getCreateTimeOffsetDateTime()), "updated");
       check(b.getOwner() instanceof Acl.Project, "owner " + b.getOwner());
       eq(tuple(b.exists(), b.reload(), b.asBucketInfo().getName(), b.getStorage()), tuple(true, b, b.getName(), gcs));
-      Bucket part = gcs.get("java-get", BucketGetOption.fields(BucketField.LOCATION), BucketGetOption.metagenerationMatch(1), BucketGetOption.extraHeaders(ImmutableMap.of("x-a", "b")));
-      eq(tuple(part.getName(), part.getLocation(), part.getStorageClass()), tuple("java-get", "US", null));
-      raises(304, () -> gcs.get("java-get", BucketGetOption.metagenerationNotMatch(1)));
+      Bucket part = gcs.get(PREFIX + "get", BucketGetOption.fields(BucketField.LOCATION), BucketGetOption.metagenerationMatch(1), BucketGetOption.extraHeaders(ImmutableMap.of("x-a", "b")));
+      eq(tuple(part.getName(), part.getLocation(), part.getStorageClass()), tuple(PREFIX + "get", "US", null));
+      raises(304, () -> gcs.get(PREFIX + "get", BucketGetOption.metagenerationNotMatch(1)));
       raises(304, () -> b.reload(BucketSourceOption.metagenerationNotMatch()));
-      eq(gcs.get("java-get", BucketGetOption.fields(BucketField.values())).getEtag(), b.getEtag());
+      eq(gcs.get(PREFIX + "get", BucketGetOption.fields(BUCKET_FIELDS)).getEtag(), b.getEtag());
     });
 
     feature("bucket.missing", () -> {
-      eq(gcs.get("java-missing"), null);
-      eq(gcs.delete("java-missing"), false);
+      eq(gcs.get(PREFIX + "missing"), null);
+      eq(gcs.delete(PREFIX + "missing"), false);
       Bucket b = bucket("missing-later");
       b.delete();
       eq(tuple(b.exists(), b.reload()), tuple(false, null));
@@ -99,22 +99,22 @@ class Buckets extends Support {
     feature("bucket.list", () -> {
       bucket(info("list-a").setLabels(Map.of("k", "v")));
       bucket("list-b");
-      eq(bucketNames(gcs.list(BucketListOption.prefix("java-list-")).iterateAll()), List.of("java-list-a", "java-list-b"));
-      check(bucketNames(gcs.list().iterateAll()).contains("java-list-a"), "unfiltered");
-      eq(bucketNames(options().setProjectId("other-project").build().getService().list(BucketListOption.prefix("java-")).iterateAll()), List.of());
-      Bucket b = gcs.list(BucketListOption.prefix("java-list-a"), BucketListOption.fields(BucketField.LABELS), BucketListOption.returnPartialSuccess(true),
+      eq(bucketNames(gcs.list(BucketListOption.prefix(PREFIX + "list-")).iterateAll()), List.of(PREFIX + "list-a", PREFIX + "list-b"));
+      check(bucketNames(gcs.list().iterateAll()).contains(PREFIX + "list-a"), "unfiltered");
+      eq(bucketNames(options().setProjectId("other-project").build().getService().list(BucketListOption.prefix(PREFIX)).iterateAll()), List.of());
+      Bucket b = gcs.list(BucketListOption.prefix(PREFIX + "list-a"), BucketListOption.fields(BucketField.LABELS), BucketListOption.returnPartialSuccess(true),
           BucketListOption.extraHeaders(ImmutableMap.of("x-a", "b"))).getValues().iterator().next();
       eq(tuple(b.getLabels(), b.getLocation(), b.isUnreachable()), tuple(Map.of("k", "v"), null, null));
     });
 
     feature("bucket.list_paged", () -> {
       for (String n : List.of("a", "b", "c")) bucket("page-" + n);
-      Page<Bucket> page = gcs.list(BucketListOption.prefix("java-page-"), BucketListOption.pageSize(1));
+      Page<Bucket> page = gcs.list(BucketListOption.prefix(PREFIX + "page-"), BucketListOption.pageSize(1));
       String token = page.getNextPageToken();
       var pages = new ArrayList<List<String>>();
-      for (; page != null; page = page.getNextPage()) pages.add(bucketNames(page.getValues()));
-      eq(pages, List.of(List.of("java-page-a"), List.of("java-page-b"), List.of("java-page-c")));
-      eq(bucketNames(gcs.list(BucketListOption.prefix("java-page-"), BucketListOption.pageToken(token)).iterateAll()), List.of("java-page-b", "java-page-c"));
+      for (; page != null; page = next(page)) pages.add(bucketNames(page.getValues()));
+      eq(pages, List.of(List.of(PREFIX + "page-a"), List.of(PREFIX + "page-b"), List.of(PREFIX + "page-c")));
+      eq(bucketNames(gcs.list(BucketListOption.prefix(PREFIX + "page-"), BucketListOption.pageToken(token)).iterateAll()), List.of(PREFIX + "page-b", PREFIX + "page-c"));
     });
 
     feature("bucket.update_labels", () -> {
@@ -147,7 +147,7 @@ class Buckets extends Support {
 
     feature("bucket.delete", () -> {
       Bucket b = filled(bucket("delete"), "o");
-      raises(409, b::delete);
+      raises(GRPC ? 412 : 409, b::delete); // FAILED_PRECONDITION
       b.get("o").delete();
       eq(tuple(b.delete(), b.exists(), b.delete()), tuple(true, false, false));
     });
@@ -196,7 +196,7 @@ class Buckets extends Support {
           tuple(3, day.toLocalDate(), false, 2, List.of("p/"), List.of(".s"), List.of(StorageClass.NEARLINE), 4, day.toLocalDate(), 5, day.toLocalDate()));
       fresh(b).toBuilder().deleteLifecycleRules().build().update();
       check(fresh(b).getLifecycleRules().isEmpty(), "cleared");
-      legacyLifecycle(b);
+      legacyLifecycle(fresh(b));
     });
 
     feature("config.cors", () -> {
@@ -209,7 +209,7 @@ class Buckets extends Support {
           tuple(List.of("https://a.test", "http://b.test:8080", "*"), List.of(HttpMethod.GET, HttpMethod.PUT), List.of("X-A"), 60));
       b.toBuilder().setCors(List.of(got.toBuilder().setMaxAgeSeconds(5).build())).build().update();
       eq(fresh(b).getCors().get(0).getMaxAgeSeconds(), 5);
-      b.toBuilder().setCors(List.of()).build().update();
+      fresh(b).toBuilder().setCors(List.of()).build().update();
       check(fresh(b).getCors() == null || fresh(b).getCors().isEmpty(), "cleared");
     });
 
@@ -221,12 +221,12 @@ class Buckets extends Support {
     });
 
     feature("config.logging", () -> {
-      Bucket b = bucket(info("logging").setLogging(Logging.newBuilder().setLogBucket("java-logs").setLogObjectPrefix("pre").build()));
+      Bucket b = bucket(info("logging").setLogging(Logging.newBuilder().setLogBucket(PREFIX + "logs").setLogObjectPrefix("pre").build()));
       Logging got = fresh(b).getLogging();
-      eq(tuple(got.getLogBucket(), got.getLogObjectPrefix()), tuple("java-logs", "pre"));
+      eq(tuple(got.getLogBucket(), got.getLogObjectPrefix()), tuple(PREFIX + "logs", "pre"));
       b.toBuilder().setLogging(got.toBuilder().setLogObjectPrefix("other").build()).build().update();
       eq(fresh(b).getLogging().getLogObjectPrefix(), "other");
-      b.toBuilder().setLogging(null).build().update();
+      fresh(b).toBuilder().setLogging(null).build().update();
       eq(fresh(b).getLogging(), null);
     });
 
@@ -286,16 +286,18 @@ class Buckets extends Support {
 
     feature("config.object_retention", () -> {
       Bucket b = bucket(info("objret"), BucketTargetOption.enableObjectRetention(true));
+      if (GRPC && fresh(b).getObjectRetention() == null) throw new Verdict("na", "enableObjectRetention and BucketInfo.getObjectRetention are only for the HTTP transport, the gRPC one ignores them");
       eq(fresh(b).getObjectRetention().getMode(), ObjectRetention.Mode.valueOfStrict("Enabled"));
     });
 
     feature("config.uniform_access", () -> {
-      Bucket b = bucket("ubla").toBuilder().setIamConfiguration(IamConfiguration.newBuilder().setIsUniformBucketLevelAccessEnabled(true).build()).build().update();
+      Bucket b = bucket("ubla").toBuilder().setIamConfiguration(UNIFORM).build().update();
       IamConfiguration c = fresh(b).getIamConfiguration();
       eq(tuple(c.isUniformBucketLevelAccessEnabled(), c.isBucketPolicyOnlyEnabled()), tuple(true, true));
       check(c.getUniformBucketLevelAccessLockedTimeOffsetDateTime().isAfter(OffsetDateTime.now()), "lockedTime");
       eq(tuple(c.getUniformBucketLevelAccessLockedTime(), c.getBucketPolicyOnlyLockedTime()).stream().distinct().count(), 1L);
-      raises(400, b::listAcls);
+      if (GRPC) eq(tuple(b.listAcls(), b.listDefaultAcls()), tuple(List.of(), List.of())); // reads the bucket
+      else raises(400, b::listAcls);
       raises(400, () -> b.createAcl(Acl.of(User.ofAllUsers(), Role.READER)));
       Bucket old = bucket(info("bpo").setIamConfiguration(IamConfiguration.newBuilder().setIsBucketPolicyOnlyEnabled(true).build()));
       eq(fresh(old).getIamConfiguration().isUniformBucketLevelAccessEnabled(), true);
@@ -338,7 +340,7 @@ class Buckets extends Support {
       SoftDeletePolicy p = fresh(b).getSoftDeletePolicy();
       eq(p.getRetentionDuration(), Duration.ofDays(10));
       check(p.getEffectiveTime() != null, "effectiveTime");
-      b.toBuilder().setSoftDeletePolicy(p.toBuilder().setRetentionDuration(Duration.ZERO).build()).build().update();
+      fresh(b).toBuilder().setSoftDeletePolicy(p.toBuilder().setRetentionDuration(Duration.ZERO).build()).build().update();
       put(b, "o").delete();
       eq(names(b.list(BlobListOption.softDeleted(true))), List.of());
     });
@@ -369,6 +371,7 @@ class Buckets extends Support {
     var before = (CreatedBeforeDeleteRule) got.get(1);
     eq(tuple(((AgeDeleteRule) got.get(0)).getDaysToLive(), before.getTime().toLocalDate(), before.getTimeMillis(), ((NumNewerVersionsDeleteRule) got.get(2)).getNumNewerVersions(),
         ((IsLiveDeleteRule) got.get(3)).isLive()), tuple(3, time.toLocalDate(), time.toInstant().toEpochMilli(), 2, true));
+    b = fresh(b);
     var day = new DateTime(true, time.toInstant().toEpochMilli(), 0);
     var c = LifecycleCondition.newBuilder().setCreatedBefore(day).setNoncurrentTimeBefore(day).setCustomTimeBefore(day).build();
     b.toBuilder().setLifecycleRules(List.of(new LifecycleRule(LifecycleAction.newLifecycleAction("Delete"), c))).build().update();

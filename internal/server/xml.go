@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"google-cloud-storage-emulator/internal/discovery"
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/discovery"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 const xmlns = "http://doc.s3.amazonaws.com/2006-03-01"
@@ -618,7 +618,7 @@ func (x *xcall) copy() error {
 	given := p.Attrs
 	_, o, err := x.st.Copy(store.Source{Bucket: sb, Name: so, Generation: gen, KeySHA256: key}, p, func(o *store.Object, p *store.Put) (bool, error) {
 		if !strings.EqualFold(h.Get("X-Goog-Metadata-Directive"), "REPLACE") {
-			p.Attrs = copyAttrs(o, nil)
+			p.Attrs = copyAttrs(o, nil, false)
 			if v := given["storageClass"]; v != nil {
 				p.Attrs["storageClass"] = v
 			}
@@ -980,7 +980,7 @@ func (x *xcall) completeMultipart() error {
 		if i < len(req.Part)-1 && part.blob.Size < minPart {
 			return &store.Error{Code: 400, XMLCode: "EntityTooSmall", Message: "Your proposed upload is smaller than the minimum allowed object size."}
 		}
-		r, err := x.st.OpenBlob(part.blob.ID)
+		r, err := x.st.OpenBlob(part.blob)
 		if err != nil {
 			return err
 		}

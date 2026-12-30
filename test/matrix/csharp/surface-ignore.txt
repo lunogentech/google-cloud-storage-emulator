@@ -1,0 +1,4 @@
+StorageControlClient\..*(Cache|Intelligence).* # Anywhere Cache, Rapid Cache and Storage Intelligence are not in the emulator, it answers UNIMPLEMENTED
+StorageControlClient\.(DefaultEndpoint|DefaultScopes|ServiceMetadata|ShutdownDefaultChannelsAsync) # constants, and cleanup of the channels Create() opens to Google
+StorageControlClient\.(GrpcClient|.*OperationsClient) # the generated clients underneath
+StorageControlClient\.PollOnceDeleteFolderRecursive(Async)? # as PollOnceRenameFolder

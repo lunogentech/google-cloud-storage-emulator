@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"google-cloud-storage-emulator/internal/store"
+	"github.com/lunogentech/google-cloud-storage-emulator/internal/store"
 )
 
 // encryptionKey validates customer-supplied encryption headers and returns the
@@ -350,7 +350,7 @@ func (s *Server) feed(x *session, w http.ResponseWriter, r *http.Request) (*stor
 			if x.total < 0 || x.w.Size() != x.total {
 				return nil, s.incomplete(x, w, r)
 			}
-			return s.complete(x, r)
+			return s.completeHTTP(x, r)
 		}
 		first, _ = strconv.ParseInt(m[1], 10, 64)
 		if m[2] != "*" {
@@ -382,7 +382,7 @@ func (s *Server) feed(x *session, w http.ResponseWriter, r *http.Request) (*stor
 	if !complete || x.total >= 0 && x.w.Size() < x.total {
 		return nil, s.incomplete(x, w, r)
 	}
-	return s.complete(x, r)
+	return s.completeHTTP(x, r)
 }
 
 // consume appends the body. Like Cloud Storage it persists whole quanta only,
@@ -437,15 +437,20 @@ func (s *Server) incomplete(x *session, w http.ResponseWriter, r *http.Request) 
 	return nil
 }
 
-func (s *Server) complete(x *session, r *http.Request) (*store.Object, error) {
+func (s *Server) completeHTTP(x *session, r *http.Request) (*store.Object, error) {
+	var last checksums
+	last.addHeader(r.Header)
+	return s.complete(x, last)
+}
+
+// complete stores the object. The hashes declared at the start and at the end
+// must both hold.
+func (s *Server) complete(x *session, last checksums) (*store.Object, error) {
 	b, err := x.w.Finish()
 	if err != nil {
 		x.err = err
 		return nil, err
 	}
-	// The hashes declared at the start and with the last chunk must both hold.
-	var last checksums
-	last.addHeader(r.Header)
 	if err := cmp.Or(x.sums.verify(b), last.verify(b)); err != nil {
 		s.st.Discard(b)
 		x.err = err

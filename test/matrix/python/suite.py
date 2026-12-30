@@ -5,13 +5,10 @@ import datetime as dt
 import gzip
 import hashlib
 import io
-import json
 import os
 import re
 import tempfile
 import time
-import urllib.error
-import urllib.request
 
 import google_crc32c
 from google.api_core import exceptions as ex
@@ -26,51 +23,16 @@ from google.cloud.storage.fileio import BlobReader, BlobWriter
 from google.cloud.storage.ip_filter import IPFilter, PublicNetworkSource, VpcNetworkSource
 from google.oauth2 import service_account
 
-from harness import blocked, emit, eq, feature, raises, run, surface
+from common import DATA, HOST, KMS, MB, PROJECT, bucket, client, fault, http, names, put
+from harness import emit, eq, feature, na, raises, surface
 
-HOST = os.environ["STORAGE_EMULATOR_HOST"]
-PROJECT = "python-project"
 SA = "/fixtures/service-account.json"
-client = storage.Client(project=PROJECT)
 creds = service_account.Credentials.from_service_account_file(SA)
-MB = 1 << 20
 UTC = dt.timezone.utc
-DATA = bytes(range(256)) * (3 * MB // 256) + b"tail"
-KMS = "projects/p/locations/us/keyRings/r/cryptoKeys/k"
-
-
-def bucket(name, *, create=None, **attrs):
-    b = client.bucket("python-" + name)
-    for k, v in attrs.items():
-        setattr(b, k, v)
-    return client.create_bucket(b, **(create or {}))
-
-
-def put(b, name, data=b"data", **kw):
-    blob = b.blob(name)
-    blob.upload_from_string(data, **kw)
-    return blob
 
 
 def fresh(b):
     return client.get_bucket(b.name)
-
-
-def http(method, url, data=None, headers=None):
-    """Plain HTTP; returns status, headers, body."""
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, data, headers or {}, method=method)) as r:
-            return r.status, r.headers, r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.headers, e.read()
-
-
-def fault(**kw):
-    eq(http("POST", HOST + "/_emulator/faults", json.dumps(kw).encode())[0], 204)
-
-
-def names(it):
-    return [x.name for x in it]
 
 
 # ---- buckets ----
@@ -381,16 +343,9 @@ def _():
     eq(list(b.list_blobs(soft_deleted=True)), [])
 
 
-def hns(name):
-    b = client.bucket("python-" + name)
-    b.hierarchical_namespace_enabled = True
-    b.iam_configuration.uniform_bucket_level_access_enabled = True
-    return client.create_bucket(b)
-
-
 @feature("config.hierarchical_namespace")
 def _():
-    eq(fresh(hns("hns")).hierarchical_namespace_enabled, True)
+    eq(fresh(bucket("hns", hns=True)).hierarchical_namespace_enabled, True)
 
 
 @feature("config.ip_filter")
@@ -878,7 +833,7 @@ def _():
 
 @feature("list.folders_as_prefixes", note="the folder is created with a plain HTTP call, folders need the gRPC control client")
 def _():
-    b = hns("ls-folders")
+    b = bucket("ls-folders", hns=True)
     eq(http("POST", f"{HOST}/storage/v1/b/{b.name}/folders", b'{"name":"empty/"}', {"Content-Type": "application/json"})[0], 200)
     it = b.list_blobs(delimiter="/", include_folders_as_prefixes=True)
     eq((names(it), it.prefixes), ([], {"empty/"}))
@@ -1408,10 +1363,8 @@ def _():
         eq(f.read(), DATA)
 
 
-CONTROL = "grpc: folders are in the separate google-cloud-storage-control package"
-blocked("folder.crud", CONTROL)
-blocked("folder.rename", CONTROL)
-blocked("managed_folder.crud", CONTROL)
+for name in ("folder.crud", "folder.rename", "folder.storage_layout", "managed_folder.crud", "append.upload", "append.takeover", "read.multi_range"):
+    na(name, "gRPC only, see python-grpc")
 
 
 # ---- client behaviour ----
@@ -1441,16 +1394,16 @@ def _():
 def _():
     b = bucket("retry")
     put(b, "retry-me")
-    fault(method="GET", path="retry-me", status=503, times=2)
+    fault(method="GET", path="python-retry/o/retry-me", status=503, times=2)
     eq(b.get_blob("retry-me").size, 4)
-    fault(method="POST", path="retry/o?uploadType=multipart", status=503, times=2)
+    fault(method="POST", path="python-retry/o?uploadType=multipart", status=503, times=2)
     put(b, "o", if_generation_match=0)
 
 
 @feature("client.retry_download")
 def _():
     o = put(bucket("retry-down"), "broken", DATA)
-    fault(method="GET", path="/broken", truncate=MB)
+    fault(method="GET", path="python-retry-down/o/broken", truncate=MB)
     eq(o.download_as_bytes(), DATA)
 
 
@@ -1468,4 +1421,3 @@ emit("sdk", {"name": "google-cloud-storage", "version": storage.__version__})
 surface(storage.Client, storage.Bucket, storage.Blob, ACL, _ACLEntity, notification.BucketNotification, hmac_key.HMACKeyMetadata, Batch)
 for fn in ("upload_many", "download_many", "upload_many_from_filenames", "download_many_to_path", "upload_chunks_concurrently", "download_chunks_concurrently"):
     emit("surface", "transfer_manager." + fn)
-run()

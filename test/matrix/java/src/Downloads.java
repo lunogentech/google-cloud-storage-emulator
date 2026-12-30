@@ -5,13 +5,28 @@ import com.google.cloud.http.HttpTransportOptions;
 import com.google.cloud.storage.Blob;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Bucket;
+import com.google.cloud.storage.GrpcStorageOptions;
+import com.google.cloud.storage.RangeSpecFunction;
+import com.google.cloud.storage.ReadProjectionConfigs;
 import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.Storage.BlobSourceOption;
 import com.google.common.collect.ImmutableMap;
+import com.google.storage.v2.ReadObjectResponse;
+import io.grpc.CallOptions;
+import io.grpc.Channel;
+import io.grpc.ClientCall;
+import io.grpc.ClientInterceptor;
+import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
+import io.grpc.ForwardingClientCallListener.SimpleForwardingClientCallListener;
+import io.grpc.Metadata;
+import io.grpc.MethodDescriptor;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.channels.ReadableByteChannel;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 class Downloads extends Support {
   /** Replaces the checksum of every response, as if the content had been damaged on the way. */
@@ -28,6 +43,61 @@ class Downloads extends Support {
         req.setResponseInterceptor(res -> res.getHeaders().set("x-goog-hash", List.of("crc32c=AAAAAA==")));
       };
     }
+  }
+
+  /**
+   * The same for the object's checksum in ReadObject. A wrong checksum of a single message is no good here: the SDK reads again without
+   * a limit, and when the end of the abandoned stream gets in between, it returns nothing at all without an error.
+   */
+  static class WrongObjectChecksum implements ClientInterceptor {
+    private static ReadObjectResponse damage(ReadObjectResponse.Builder r) {
+      r.getMetadataBuilder().getChecksumsBuilder().setCrc32C(0);
+      return r.build();
+    }
+
+    @Override
+    public <Q, R> ClientCall<Q, R> interceptCall(MethodDescriptor<Q, R> method, CallOptions options, Channel next) {
+      return new SimpleForwardingClientCall<>(next.newCall(method, options)) {
+        @Override
+        public void start(Listener<R> listener, Metadata headers) {
+          super.start(new SimpleForwardingClientCallListener<>(listener) {
+            @Override
+            @SuppressWarnings("unchecked")
+            public void onMessage(R message) {
+              if (message instanceof ReadObjectResponse r && r.hasMetadata()) message = (R) damage(r.toBuilder());
+              super.onMessage(message);
+            }
+          }, headers);
+        }
+      };
+    }
+  }
+
+  private static Storage damaged() {
+    var o = options();
+    return (o instanceof GrpcStorageOptions.Builder grpc ? grpc.setGrpcInterceptorProvider(() -> List.of(new WrongObjectChecksum())) : o.setTransportOptions(new WrongChecksum())).build().getService();
+  }
+
+  /** Seeks in one read session. */
+  private static void seekable(Blob o) throws Exception {
+    var growing = RangeSpecFunction.linearExponential().withInitialMaxLength(256 * KB).withMaxLengthScalar(2);
+    var capped = RangeSpecFunction.maxLength(1).withMaxLength(MB);
+    eq(tuple(growing.getInitialMaxLength(), growing.getMaxLengthScalar(), capped.getMaxLength()), tuple(256L * KB, 2.0, (long) MB));
+    var config = ReadProjectionConfigs.asSeekableChannel().withRangeSpecFunction(growing.andThen(capped));
+    check(config.getRangeSpecFunction() != null, "range function");
+    try (var session = gcs.blobReadSession(o.getBlobId()).get(20, TimeUnit.SECONDS); var r = session.readAs(config)) {
+      eq(readAll(r, DATA.length), DATA);
+      r.position(MB + 5);
+      eq(tuple(r.position(), r.size()), tuple(MB + 5L, (long) DATA.length));
+      eq(readAll(r, 10), slice(DATA, MB + 5, MB + 15));
+    }
+  }
+
+  /** Reads n bytes. The channel returns 0 between its ranges, which Channels.newInputStream takes for the end. */
+  private static byte[] readAll(ReadableByteChannel r, int n) throws Exception {
+    var buf = ByteBuffer.allocate(n);
+    while (buf.hasRemaining() && r.read(buf) >= 0) {}
+    return Arrays.copyOf(buf.array(), buf.position());
   }
 
   static byte[] download(Blob o, Blob.BlobSourceOption... options) {
@@ -100,6 +170,11 @@ class Downloads extends Support {
       var ten = ByteBuffer.allocate(10);
       eq(r.read(ten), 10);
       eq(ten.array(), slice(DATA, MB + 5, MB + 15));
+      if (GRPC) { // has no capture
+        eq(readAll(r), slice(DATA, MB + 15, DATA.length));
+        seekable(o);
+        return;
+      }
       ReadChannel restored = transplant(r.capture()).restore();
       r.close();
       eq(readAll(restored), slice(DATA, MB + 15, DATA.length));
@@ -114,11 +189,12 @@ class Downloads extends Support {
       eq(text(gcs.readAllBytes(b.getName(), "o")), "new");
     });
 
-    feature("download.gzip_transcoded", () -> {
+    feature("download.gzip_transcoded", GRPC ? "not the default over gRPC, needs shouldReturnRawInputStream(false)" : null, () -> {
       Bucket b = bucket("down-gz");
       Blob o = gcs.create(blob(b, "o").setContentEncoding("gzip").setContentType("text/plain").build(), gzip(DATA));
-      eq(o.getContent(), DATA);
-      eq(download(o), DATA);
+      Blob.BlobSourceOption[] options = GRPC ? new Blob.BlobSourceOption[] {Blob.BlobSourceOption.shouldReturnRawInputStream(false)} : new Blob.BlobSourceOption[0];
+      eq(o.getContent(options), DATA);
+      eq(download(o, options), DATA);
       eq(readAll(o.reader(Blob.BlobSourceOption.shouldReturnRawInputStream(false))), DATA);
     });
 
@@ -135,7 +211,7 @@ class Downloads extends Support {
       Blob o = bucket("down-sum").create("o", DATA);
       eq(o.getContent(), DATA);
       eq(readAll(o.reader()), DATA);
-      Storage damaged = options().setTransportOptions(new WrongChecksum()).build().getService();
+      Storage damaged = damaged();
       for (Body read : List.<Body>of(() -> damaged.readAllBytes(o.getBlobId()), () -> damaged.downloadTo(o.getBlobId(), new ByteArrayOutputStream()))) {
         try {
           read.run();

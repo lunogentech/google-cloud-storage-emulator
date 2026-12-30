@@ -37,7 +37,7 @@ async function runOne({id, fn, note}: Test) {
   } catch (e) {
     if (e instanceof Verdict) return report({status: e.status, reason: e.message});
     const status = statusOf(e);
-    report({status: 'fail', reason: `${status ? `HTTP ${status}: ` : ''}${e}`});
+    report({status: 'fail', reason: `${status && status >= 100 ? `HTTP ${status}: ` : ''}${e}`});
     console.error(`---- ${id}\n`, e);
   }
 }
@@ -70,7 +70,7 @@ export function surface(name: string, instance: object, statics?: object) {
 
 const statusOf = (e: any) => Number(e?.status ?? e?.response?.status ?? e?.code) || undefined;
 
-/** Expects a rejection with an HTTP status, or an SDK error with a certain `code`. */
+/** Expects a rejection with an HTTP status or gRPC code, or an SDK error with a certain `code`. */
 export async function raises(want: number | string, p: Promise<unknown>): Promise<any> {
   const e: any = await p.then(() => assert.fail(`expected error ${want}`), e => e);
   if ((typeof want === 'number' ? statusOf(e) : e.code) !== want) throw e;

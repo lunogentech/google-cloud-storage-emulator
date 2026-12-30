@@ -58,13 +58,13 @@ func init() {
 
 	feature("bucket.get", func(ctx context.Context) {
 		a := must(bucket(ctx, "get", nil).Attrs(ctx))
-		assert(a.Name == "go-get" && a.Etag != "" && a.ProjectNumber != 0 && !a.Updated.IsZero(), "%+v", a)
+		assert(a.Name == prefix+"get" && (a.Etag != "" || overGRPC) && a.ProjectNumber != 0 && !a.Updated.IsZero(), "%+v", a)
 		assert(time.Since(a.Created).Abs() < time.Minute, "created %v", a.Created)
 		assert(strings.HasPrefix(a.OwnerEntity, "project-owners-"), "owner %q", a.OwnerEntity)
-	}, "BucketAttrs has no ID, the name is asserted instead")
+	}, "BucketAttrs has no ID, the name is asserted instead; no etag over gRPC")
 
 	feature("bucket.missing", func(ctx context.Context) {
-		b := client.Bucket("go-missing")
+		b := client.Bucket(prefix + "missing")
 		_, err := b.Attrs(ctx)
 		is(err, storage.ErrBucketNotExist)
 		fails(err, 404)
@@ -85,8 +85,8 @@ func init() {
 	feature("bucket.list", func(ctx context.Context) {
 		bucket(ctx, "list-a", nil)
 		bucket(ctx, "list-b", nil)
-		eq(buckets(ctx, project, "go-list-"), []string{"go-list-a", "go-list-b"})
-		assert(slices.Contains(buckets(ctx, project, ""), "go-list-a"), "not listed without a prefix")
+		eq(buckets(ctx, project, prefix+"list-"), []string{prefix + "list-a", prefix + "list-b"})
+		assert(slices.Contains(buckets(ctx, project, ""), prefix+"list-a"), "not listed without a prefix")
 		eq(buckets(ctx, "go-other-project", ""), nil)
 	})
 
@@ -95,13 +95,13 @@ func init() {
 			bucket(ctx, "page-"+n, nil)
 		}
 		it := client.Buckets(ctx, project)
-		it.Prefix = "go-page-"
+		it.Prefix = prefix + "page-"
 		pager, token := iterator.NewPager(it, 1, ""), "-"
 		for _, n := range []string{"a", "b", "c"} {
 			var page []*storage.BucketAttrs
 			assert(token != "", "no page token before %s", n)
 			token = must(pager.NextPage(&page))
-			assert(len(page) == 1 && page[0].Name == "go-page-"+n, "page %+v", page)
+			assert(len(page) == 1 && page[0].Name == prefix+"page-"+n, "page %+v", page)
 		}
 		eq(token, "")
 	})
@@ -199,7 +199,7 @@ func init() {
 	})
 
 	feature("config.logging", func(ctx context.Context) {
-		logs := &storage.BucketLogging{LogBucket: "go-logs", LogObjectPrefix: "pre"}
+		logs := &storage.BucketLogging{LogBucket: prefix + "logs", LogObjectPrefix: "pre"}
 		b := bucket(ctx, "logging", &storage.BucketAttrs{Logging: logs})
 		eq(must(b.Attrs(ctx)).Logging, logs)
 		must(b.Update(ctx, update{Logging: &storage.BucketLogging{}}))
@@ -218,8 +218,10 @@ func init() {
 		b := bucket(ctx, "defhold", nil)
 		must(b.Update(ctx, update{DefaultEventBasedHold: true}))
 		eq(must(b.Attrs(ctx)).DefaultEventBasedHold, true)
-		eq(put(ctx, b.Object("o"), "x").EventBasedHold, true)
-	})
+		if !overGRPC { // it sends eventBasedHold=false with every object
+			eq(put(ctx, b.Object("o"), "x").EventBasedHold, true)
+		}
+	}, "the gRPC client always sends a value for new objects, so only the setting is tested there")
 
 	feature("config.default_kms", func(ctx context.Context) {
 		b := bucket(ctx, "defkms", &storage.BucketAttrs{Encryption: &storage.BucketEncryption{DefaultKMSKeyName: kmsKey}})
@@ -266,8 +268,8 @@ func init() {
 		fails(err, 403)
 	})
 
-	feature("config.object_retention", func(ctx context.Context) {
-		b := client.Bucket("go-objret").SetObjectRetention(true)
+	overHTTP("not supported in the gRPC client (codes.Unimplemented)", "config.object_retention", func(ctx context.Context) {
+		b := client.Bucket(prefix + "objret").SetObjectRetention(true)
 		check(b.Create(ctx, project, nil))
 		eq(must(b.Attrs(ctx)).ObjectRetentionMode, "Enabled")
 	})
@@ -278,8 +280,13 @@ func init() {
 		a := must(b.Attrs(ctx))
 		assert(a.UniformBucketLevelAccess.Enabled && !a.UniformBucketLevelAccess.LockedTime.IsZero(), "%+v", a.UniformBucketLevelAccess)
 		eq(a.BucketPolicyOnly.Enabled, true)
-		_, err := b.ACL().List(ctx)
-		fails(err, 400)
+		rules, err := b.ACL().List(ctx)
+		if overGRPC { // reads the bucket, which has no ACL
+			check(err)
+			eq(len(rules), 0)
+		} else {
+			fails(err, 400)
+		}
 		fails(b.DefaultObjectACL().Set(ctx, storage.AllUsers, storage.RoleReader), 400)
 		must(b.Update(ctx, update{BucketPolicyOnly: &storage.BucketPolicyOnly{Enabled: false}}))
 		must(b.ACL().List(ctx))

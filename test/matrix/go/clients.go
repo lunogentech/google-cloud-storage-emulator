@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"google.golang.org/api/option"
+	"google.golang.org/grpc/codes"
 )
 
 // exporter counts the metrics it gets.
@@ -41,10 +41,33 @@ func (e *exporter) Export(_ context.Context, m *metricdata.ResourceMetrics) erro
 func (*exporter) ForceFlush(context.Context) error { return nil }
 func (*exporter) Shutdown(context.Context) error   { return nil }
 
+var (
+	metrics  = metric.NewManualReader()
+	exported exporter
+	measured []*storage.Client // write their metrics to metrics and exported
+)
+
+func measuredClients(ctx context.Context) (all []*storage.Client) {
+	var asExporter metric.Exporter = &exported
+	for _, opts := range [][]option.ClientOption{
+		{experimental.WithMeterProvider(metric.NewMeterProvider(metric.WithReader(metrics)))},
+		{experimental.WithMetricExporter(&asExporter), experimental.WithMetricInterval(time.Minute), experimental.WithOtelDebugMetrics()},
+	} {
+		if overGRPC {
+			opts = append(opts, plaintext()...)
+		} else {
+			opts = append(opts, option.WithEndpoint(host+"/storage/v1/"), option.WithoutAuthentication())
+		}
+		all = append(all, must(connect(ctx, append(opts, option.WithUserAgent("matrix"), experimental.WithOtelMetrics(),
+			experimental.WithReadStallTimeout(&experimental.ReadStallTimeoutConfig{Min: 5 * time.Second, TargetPercentile: 0.9}))...)))
+	}
+	return all
+}
+
 func init() {
 	fast := storage.WithBackoff(gax.Backoff{Initial: 10 * time.Millisecond, Max: 50 * time.Millisecond, Multiplier: 2})
 
-	feature("notification.crud", func(ctx context.Context) {
+	overHTTP("not in the gRPC client (\"method is not currently supported\")", "notification.crud", func(ctx context.Context) {
 		b := bucket(ctx, "notif", nil)
 		want := storage.Notification{TopicProjectID: project, TopicID: "topic", ObjectNamePrefix: "p/", CustomAttributes: meta{"a": "b"},
 			EventTypes: []string{storage.ObjectFinalizeEvent, storage.ObjectDeleteEvent}, PayloadFormat: storage.JSONPayload}
@@ -58,7 +81,7 @@ func init() {
 		fails(b.DeleteNotification(ctx, n.ID), 404)
 	}, "no method gets a single configuration, it is taken from the list")
 
-	feature("hmac.crud", func(ctx context.Context) {
+	overHTTP("not in the gRPC client (\"method is not currently supported\")", "hmac.crud", func(ctx context.Context) {
 		const mail = "go@x.iam.gserviceaccount.com"
 		payer := storage.UserProjectForHMACKeys("payer-project")
 		k := must(client.CreateHMACKey(ctx, project, mail, payer))
@@ -81,7 +104,7 @@ func init() {
 		eq(len(collect(client.ListHMACKeys(ctx, project, storage.ForHMACKeyServiceAccountEmail(mail), storage.ShowDeletedHMACKeys()).Next)), 2)
 	})
 
-	feature("project.service_account", func(ctx context.Context) {
+	overHTTP("not in the gRPC client (\"method is not currently supported\")", "project.service_account", func(ctx context.Context) {
 		mail := must(client.ServiceAccount(ctx, project))
 		assert(strings.Contains(mail, "@"), "%q", mail)
 	})
@@ -112,7 +135,16 @@ func init() {
 		eq(string(must(os.ReadFile(filepath.Join(dir, "a")))), "already here")
 	})
 
-	blocked("transfer.chunked_upload", "grpc: Writer.EnableParallelUpload is ignored by the HTTP client")
+	overGRPCOnly("transfer.chunked_upload", func(ctx context.Context) {
+		b := bucket(ctx, "tm-parts", nil)
+		content := strings.Repeat(data, 6) // more than two parts of the smallest size
+		a := put(ctx, b.Object("o"), content, typed, func(w *storage.Writer) {
+			w.EnableParallelUpload, w.ParallelUploadConfig = true, storage.ParallelUploadConfig{PartSize: 8 * mb, MaxConcurrency: 3}
+		})
+		eq([]any{a.Size, a.CRC32C, a.ComponentCount, a.ContentType}, []any{int64(len(content)), crc(content), int64(3), "a/b"})
+		eq(get(ctx, b.Object("o")), content)
+		eq(list(ctx, b, nil), []string{"o"}) // the parts are gone
+	})
 
 	feature("transfer.chunked_download", func(ctx context.Context) {
 		b := bucket(ctx, "tm-ranges", &storage.BucketAttrs{VersioningEnabled: true})
@@ -132,17 +164,11 @@ func init() {
 		eq(string(must(os.ReadFile(f.Name()))), data)
 	})
 
-	const control = "grpc: the client in storage/control/apiv2 needs gRPC"
-	const rest = "; its REST variant calls /v2/projects/_/buckets/..., which storage.googleapis.com does not serve either (400 InvalidBucketName 'v2')"
-	blocked("folder.crud", control+rest)
-	blocked("folder.rename", control+rest)
-	blocked("managed_folder.crud", control+", its REST variant has no path for these methods")
-
 	// ---- client behaviour ----
 
 	feature("client.emulator_env", func(ctx context.Context) {
-		c := must(storage.NewClient(ctx))
-		b := c.Bucket("go-env")
+		c := must(connect(ctx))
+		b := c.Bucket(prefix + "env")
 		check(b.Create(ctx, project, nil))
 		put(ctx, b.Object("o"), "data")
 		eq(get(ctx, b.Object("o")), "data")
@@ -151,30 +177,29 @@ func init() {
 	})
 
 	feature("client.endpoint_option", func(ctx context.Context) {
-		b := saClient.Bucket("go-endpoint")
+		b := endpointClient.Bucket(prefix + "endpoint")
 		check(b.Create(ctx, project, nil))
 		put(ctx, b.Object("o"), data, chunked)
 		eq(get(ctx, b.Object("o")), data)
 
-		reader, exp := metric.NewManualReader(), &exporter{}
-		var asExporter metric.Exporter = exp
-		for _, opts := range [][]option.ClientOption{
-			{experimental.WithMeterProvider(metric.NewMeterProvider(metric.WithReader(reader)))},
-			{experimental.WithMetricExporter(&asExporter), experimental.WithMetricInterval(time.Minute), experimental.WithOtelDebugMetrics()},
-		} {
-			c := must(storage.NewClient(ctx, append(opts, option.WithEndpoint(host+"/storage/v1/"), option.WithUserAgent("matrix"),
-				experimental.WithOtelMetrics(), experimental.WithReadStallTimeout(&experimental.ReadStallTimeoutConfig{Min: 5 * time.Second, TargetPercentile: 0.9}))...))
+		for _, c := range measured {
 			eq(get(ctx, via(c, b.Object("o"))), data)
 			check(c.Close())
 		}
 		var m metricdata.ResourceMetrics
-		check(reader.Collect(ctx, &m))
-		assert(len(m.ScopeMetrics) > 0 && exp.n.Load() > 0, "no client metrics: %d, %d", len(m.ScopeMetrics), exp.n.Load())
+		check(metrics.Collect(ctx, &m))
+		assert(len(m.ScopeMetrics) > 0 && exported.n.Load() > 0, "no client metrics: %d, %d", len(m.ScopeMetrics), exported.n.Load())
 	})
 
 	feature("client.error_details", func(ctx context.Context) {
-		_, err := client.Bucket("go-nope").Attrs(ctx)
+		_, err := client.Bucket(prefix + "nope").Attrs(ctx)
 		e := fails(err, 404)
+		if overGRPC {
+			var a *apierror.APIError
+			assert(errors.As(err, &a) && a.GRPCStatus().Code() == codes.NotFound && strings.Contains(a.GRPCStatus().Message(), "does not exist"), "%#v", err)
+			is(err, storage.ErrBucketNotExist)
+			return
+		}
 		assert(len(e.Errors) == 1 && e.Errors[0].Reason == "notFound" && strings.Contains(e.Message, "does not exist"), "%+v", e)
 		var a *apierror.APIError
 		assert(errors.As(err, &a) && a.HTTPCode() == 404, "no apierror.APIError in %v", err)
@@ -189,42 +214,47 @@ func init() {
 		b := bucket(ctx, "retry", nil).Retryer(fast)
 		o := b.Object("retry-me")
 		put(ctx, o, "data")
-		down := func(method, path string) { fault(`{"method":%q,"path":%q,"status":503,"times":2}`, method, path) }
+		down := func(method, path, rpc string) {
+			if overGRPC {
+				method, path = "POST", "Storage/"+rpc+"?bucket=projects/_/buckets/"+b.BucketName()
+			}
+			fault(`{"method":%q,"path":%q,"status":503,"times":2}`, method, path)
+		}
 
-		down("GET", "retry-me")
+		down("GET", "go-retry/o/retry-me", "GetObject")
 		eq(must(o.Attrs(ctx)).Size, 4)
-		down("GET", "/go-retry/retry-me")
+		down("GET", "/go-retry/retry-me", "ReadObject")
 		eq(get(ctx, o), "data")
-		down("POST", "go-retry/o?")
+		down("POST", "go-retry/o?", "BidiWriteObject")
 		put(ctx, b.Object("new").If(conditions{DoesNotExist: true}), "x")
-		down("PUT", "go-retry/o?")
+		down("PUT", "go-retry/o?", "BidiWriteObject")
 		put(ctx, b.Object("chunks"), data, chunked)
 		eq(get(ctx, b.Object("chunks")), data)
 
 		// Not idempotent without a precondition: repeated only on request.
 		change := attrsUpdate{ContentType: "x/y"}
-		down("PATCH", "retry-me")
+		down("PATCH", "go-retry/o/retry-me", "UpdateObject")
 		_, err := o.Update(ctx, change)
 		fails(err, 503)
 		_, err = o.Retryer(storage.WithPolicy(storage.RetryNever)).Update(ctx, change)
 		fails(err, 503)
-		down("PATCH", "retry-me")
+		down("PATCH", "go-retry/o/retry-me", "UpdateObject")
 		must(o.Retryer(storage.WithPolicy(storage.RetryAlways), storage.WithMaxRetryDuration(5*time.Second)).Update(ctx, change))
 
-		down("GET", "retry-me")
+		down("GET", "go-retry/o/retry-me", "GetObject")
 		_, err = b.Object("retry-me").Retryer(storage.WithMaxAttempts(2)).Attrs(ctx)
 		fails(err, 503)
 		assert(strings.Contains(err.Error(), "failed after 2 attempts"), "%v", err)
 
-		c := must(storage.NewClient(ctx))
+		c := must(connect(ctx))
 		var seen []string
 		c.SetRetry(fast, storage.WithErrorFuncWithContext(func(err error, r *storage.RetryContext) bool {
 			seen = append(seen, fmt.Sprint(r.Operation, " ", r.Bucket, " ", r.Object, " ", r.Attempt))
 			return storage.ShouldRetry(err)
 		}))
-		down("DELETE", "retry-me")
+		down("DELETE", "go-retry/o/retry-me", "DeleteObject")
 		check(via(c, o).If(conditions{GenerationMatch: must(o.Attrs(ctx)).Generation}).Delete(ctx))
-		eq(seen, []string{"DeleteObject go-retry retry-me 1", "DeleteObject go-retry retry-me 2"})
+		eq(seen, []string{"DeleteObject " + b.BucketName() + " retry-me 1", "DeleteObject " + b.BucketName() + " retry-me 2"})
 		// A custom function may retry other errors, here a 404.
 		tries := 0
 		_, err = b.Object("missing").Retryer(storage.WithErrorFunc(func(error) bool { tries++; return tries < 3 })).Attrs(ctx)
@@ -235,20 +265,22 @@ func init() {
 	feature("client.retry_download", func(ctx context.Context) {
 		o := bucket(ctx, "retry-down", nil).Object("broken")
 		put(ctx, o, data)
-		for _, c := range []*storage.Client{client, jsonClient} {
-			fault(`{"method":"GET","path":"/broken","truncate":%d}`, mb)
+		paths := map[*storage.Client]string{client: "/go-retry-down/broken", jsonClient: "/go-retry-down/o/broken"}
+		method := "GET"
+		if overGRPC {
+			method, paths = "POST", map[*storage.Client]string{client: "Storage/ReadObject?bucket=projects/_/buckets/" + o.BucketName()}
+		}
+		for c, path := range paths {
+			fault(`{"method":%q,"path":%q,"truncate":%d}`, method, path, mb)
 			eq(get(ctx, via(c, o)), data)
-			fault(`{"method":"GET","path":"/broken","truncate":%d}`, mb)
+			fault(`{"method":%q,"path":%q,"truncate":%d}`, method, path, mb)
 			eq(must(slurp(via(c, o).NewRangeReader(ctx, mb, 2*mb))), data[mb:3*mb])
 		}
 	})
 
 	feature("client.concurrency", func(ctx context.Context) {
 		var requests atomic.Int64
-		c := intercepted(ctx, func(r *http.Request) (*http.Response, error) {
-			requests.Add(1)
-			return http.DefaultTransport.RoundTrip(r)
-		})
+		c := counted(ctx, &requests)
 		b := bucket(ctx, "parallel", nil)
 		errs := make([]error, 20)
 		var wg sync.WaitGroup

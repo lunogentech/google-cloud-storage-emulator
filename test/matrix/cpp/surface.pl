@@ -48,7 +48,6 @@ sub record {
     my ($class, $decl) = @_;
     # Every option type names itself with one of these static functions or, for client options, has a Type.
     return found($class) if $class && $decl =~ /\b(well_known_parameter_name|header_name|option_name|name|prefix)\s*\(\)|\busing Type =/ && $decl !~ /\bconst&|\)\s*const\b/;
-    $decl =~ s/GOOGLE_CLOUD_CPP_DEPRECATED\s*\([^()]*\)//;
     1 while $decl =~ s/^(\s*template\s*)<[^<>]*>/$1/s || $decl =~ s/^(\s*template\s*<.*?)<[^<>]*>/$1/s;
     return if $decl =~ /^\s*(friend|using|typedef|static_assert)\b|=\s*delete|\boperator\b/;
     return unless $decl =~ /(~?\w+)\s*\(/;
@@ -67,6 +66,7 @@ for my $file (@ARGV) {
     $text =~ s/"(?:[^"\\]|\\.)*"/""/g;
     $text =~ s/'(?:[^'\\]|\\.)'/' '/g;
     $text =~ s/^\s*#(?:[^\n]*\\\n)*[^\n]*//gm;
+    $text =~ s/GOOGLE_CLOUD_CPP_DEPRECATED\s*\([^()]*\)//g;
     $text =~ s/^GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_(BEGIN|END)$//gm;
     pos($text) = 0;
     scope('', 1, 0);

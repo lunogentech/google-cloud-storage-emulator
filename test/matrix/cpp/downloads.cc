@@ -10,13 +10,14 @@ FEATURE("download.bytes") {
   eq(r.generation().value(), o.generation());
   eq(r.metageneration().value(), 1);
   eq(r.storage_class().value(), "STANDARD");
-  CHECK(r.headers().count("x-goog-hash") > 0);
+  if (!GRPC) CHECK(r.headers().count("x-goog-hash") > 0);
   gcs::ObjectReadStream other;
   other.swap(r);
   eq(std::string(std::istreambuf_iterator<char>(other), {}), DATA);
   other.Close();
   ok(other.status());
   CHECK(!other.IsOpen());
+  if (GRPC) CHECK(other.headers().count(":grpc-context-peer") > 0);  // known when the call has ended
 }
 
 FEATURE("download.file") {
@@ -39,7 +40,7 @@ FEATURE("download.stream") {
   eq(got == DATA, true);
   // Hedging races a slow request against further ones.
   namespace x = gc::storage_experimental;
-  gcs::Client hedged(client_options()
+  auto hedged = make_client(client_options()
                          .set<x::EnableReadHedgingOption>(true)
                          .set<x::ReadHedgeDelayOption>(1ms)
                          .set<x::MaxReadHedgesOption>(2)
@@ -86,6 +87,7 @@ FEATURE("download.generation") {
 }
 
 FEATURE("download.gzip_transcoded") {
+  rest_only("ReadObject returns the stored bytes, the gRPC API has no decompressive transcoding (google-cloud-cpp issue 8829)");
   auto const b = bucket("down-gz");
   put(b, "o", gzip(DATA), gcs::ContentEncoding("gzip"));
   eq(read(b, "o") == DATA, true);
@@ -118,13 +120,14 @@ FEATURE("download.precondition") {
   auto const b = bucket("down-cond");
   auto const o = put(b, "o");
   eq(read(b, "o", gcs::IfGenerationMatch(o.generation()), gcs::IfMetagenerationMatch(1)), "data");
-  eq(read(b, "o", gcs::IfMatchEtag(o.etag())), "data");
   auto const denied = [&](int code, auto... options) { fails(code, client().ReadObject(b, "o", options...).status()); };
   denied(412, gcs::IfGenerationMatch(1));
   denied(412, gcs::IfMetagenerationMatch(9));
-  denied(412, gcs::IfMatchEtag("nope"));
   denied(304, gcs::IfGenerationNotMatch(o.generation()));
   denied(304, gcs::IfMetagenerationNotMatch(1));
+  if (GRPC) return note("IfMatchEtag and IfNoneMatchEtag are silently ignored over gRPC");
+  eq(read(b, "o", gcs::IfMatchEtag(o.etag())), "data");
+  denied(412, gcs::IfMatchEtag("nope"));
   denied(304, gcs::IfNoneMatchEtag(o.etag()));
 }
 

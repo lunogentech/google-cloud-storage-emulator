@@ -24,6 +24,8 @@ import com.google.cloud.storage.Storage.CopyRequest;
 import com.google.cloud.storage.Storage.MoveBlobRequest;
 import com.google.cloud.storage.StorageClass;
 import com.google.common.collect.ImmutableMap;
+import com.google.storage.control.v2.Folder;
+import com.google.storage.control.v2.ObjectFullContext;
 import java.io.ByteArrayInputStream;
 import java.security.Key;
 import java.time.Duration;
@@ -38,7 +40,7 @@ import javax.crypto.spec.SecretKeySpec;
 /** Object metadata, listing, copies, versions, holds and customer-supplied keys. */
 class Blobs extends Support {
   static final byte[] RAW_KEY = bytes("k".repeat(32));
-  static final Key KEY = new SecretKeySpec(RAW_KEY, "AES"), KEY2 = new SecretKeySpec(bytes("K".repeat(32)), "AES");
+  static final Key KEY = new SecretKeySpec(RAW_KEY, "AES256"), KEY2 = new SecretKeySpec(bytes("K".repeat(32)), "AES256"); // gRPC sends the name of the algorithm
 
   static BlobId id(Bucket b, String name) {
     return BlobId.of(b.getName(), name);
@@ -84,14 +86,17 @@ class Blobs extends Support {
   }
 
   private static void metadata() {
-    feature("object.get", () -> {
+    feature("object.get", GRPC ? "the gRPC resource has no id, mediaLink and selfLink" : null, () -> {
       Bucket b = bucket("obj-get");
       put(b, "o");
       Blob o = b.get("o");
-      eq(tuple(o.getGeneratedId(), o.getMetageneration(), o.getSize(), o.getStorageClass(), o.getBucket()),
-          tuple(b.getName() + "/o/" + o.getGeneration(), 1L, 4L, StorageClass.STANDARD, b.getName()));
-      check(o.getEtag() != null && o.getSelfLink() != null && o.getOwner() != null && !o.getAcl().isEmpty(), "etag, selfLink, owner, acl");
-      check(o.getMediaLink().contains("generation=" + o.getGeneration()), "mediaLink");
+      eq(tuple(o.getMetageneration(), o.getSize(), o.getStorageClass(), o.getBucket()), tuple(1L, 4L, StorageClass.STANDARD, b.getName()));
+      check(o.getEtag() != null && o.getOwner() != null && !o.getAcl().isEmpty(), "etag, owner, acl");
+      if (!GRPC) {
+        eq(o.getGeneratedId(), b.getName() + "/o/" + o.getGeneration());
+        check(o.getSelfLink() != null && o.getMediaLink().contains("generation=" + o.getGeneration()), "selfLink, mediaLink");
+        eq(b.get(List.of("o", "p")).stream().map(x -> x == null ? null : x.getName()).toList(), tuple("o", null)); // a batch
+      }
       check(Duration.between(o.getCreateTimeOffsetDateTime(), OffsetDateTime.now()).abs().toSeconds() < 60, "timeCreated");
       eq(tuple(o.getCreateTime(), o.getUpdateTime()), tuple(o.getCreateTimeOffsetDateTime().toInstant().toEpochMilli(), o.getUpdateTimeOffsetDateTime().toInstant().toEpochMilli()));
       eq(tuple(o.reload(), o.asBlobInfo().getBlobId(), o.getStorage()), tuple(o, o.getBlobId(), gcs));
@@ -99,7 +104,6 @@ class Blobs extends Support {
           BlobGetOption.extraHeaders(ImmutableMap.of("x-a", "b")));
       eq(tuple(part.getName(), part.getSize(), part.getEtag()), tuple("o", 4L, null));
       eq(gcs.get(b.getName(), "o", BlobGetOption.fields(BlobField.values())).getMd5(), o.getMd5());
-      eq(b.get(List.of("o", "p")).stream().map(x -> x == null ? null : x.getName()).toList(), tuple("o", null));
     });
 
     feature("object.exists", () -> {
@@ -173,6 +177,10 @@ class Blobs extends Support {
       b.get("o").toBuilder().setContexts(b.get("o").getContexts().toBuilder().setCustom(changed).build()).build().update();
       got = b.get("o").getContexts().getCustom();
       eq(tuple(got.get("dept").getValue(), got.get("tier").getValue()), tuple("it", "1"));
+      if (GRPC) try (var c = Grpc.control()) {
+        var full = c.viewObjectFullContext("projects/_/buckets/" + b.getName() + "/objects/o", "dept");
+        eq(tuple(full.getType(), full.getKey(), full.getValue(), full.hasCreateTime()), tuple(ObjectFullContext.Type.CUSTOM, "dept", "it", true));
+      }
       changed.put("tier", ObjectCustomContextPayload.newBuilder().build()); // omitting a key keeps it, a payload without value removes it
       b.get("o").toBuilder().setContexts(ObjectContexts.newBuilder().setCustom(changed).build()).build().update();
       eq(b.get("o").getContexts().getCustom().keySet(), java.util.Set.of("dept"));
@@ -223,7 +231,7 @@ class Blobs extends Support {
       Page<Blob> page = b.list(BlobListOption.pageSize(2));
       String token = page.getNextPageToken();
       var pages = new ArrayList<List<String>>();
-      for (; page != null; page = page.getNextPage()) pages.add(pageNames(page));
+      for (; page != null; page = next(page)) pages.add(pageNames(page));
       eq(pages, List.of(List.of("a", "b"), List.of("c", "d"), List.of("e")));
       eq(names(b.list(BlobListOption.pageToken(token))), List.of("c", "d", "e"));
     });
@@ -249,17 +257,25 @@ class Blobs extends Support {
 
     feature("list.fields", () -> {
       Blob got = filled(bucket("ls-fields"), "o").list(BlobListOption.fields(BlobField.SIZE)).getValues().iterator().next();
-      eq(tuple(got.getName(), got.getSize(), got.getMd5(), got.getGeneration()), tuple("o", 4L, null, null));
+      eq(tuple(got.getName(), got.getSize(), got.getMd5(), got.getGeneration()), tuple("o", 4L, null, GRPC ? 0L : null));
       // each selector must be a field the API knows
+      if (GRPC) {
+        eq(BlobField.TIME_CREATED.getGrpcName(), "create_time");
+        eq(tuple(names(gcs.list(PREFIX + "ls-fields", BlobListOption.fields(BlobField.values()))), gcs.get(PREFIX + "ls-fields", Storage.BucketGetOption.fields(BUCKET_FIELDS)).getLocation()), tuple(List.of("o"), "US"));
+        return;
+      }
       for (BlobField f : BlobField.values()) eq(f.getSelector(), f.getApiaryName());
       String selectors = String.join(",", java.util.Arrays.stream(BlobField.values()).map(BlobField::getSelector).toList());
       eq(http("GET", HOST + "/storage/v1/b/java-ls-fields/o/o?fields=" + selectors).statusCode(), 200);
       eq(http("GET", HOST + "/storage/v1/b/java-ls-fields?fields=" + BucketField.LOCATION_TYPE.getSelector()).statusCode(), 200);
     });
 
-    feature("list.folders_as_prefixes", "the folder is created with a plain HTTP call, folders need the gRPC control client", () -> {
+    feature("list.folders_as_prefixes", GRPC ? null : "the folder is created with a plain HTTP call, folders need the gRPC control client", () -> {
       Bucket b = hns("ls-folders");
-      eq(http("POST", HOST + "/storage/v1/b/" + b.getName() + "/folders", bytes("{\"name\":\"empty/\"}"), Map.of("Content-Type", "application/json")).statusCode(), 200);
+      if (GRPC) try (var c = Grpc.control()) {
+        c.createFolder(Grpc.parent(b), Folder.getDefaultInstance(), "empty/");
+      }
+      else eq(http("POST", HOST + "/storage/v1/b/" + b.getName() + "/folders", bytes("{\"name\":\"empty/\"}"), Map.of("Content-Type", "application/json")).statusCode(), 200);
       Page<Blob> page = b.list(BlobListOption.currentDirectory(), BlobListOption.includeFolders(true));
       eq(tuple(files(page), directories(page)), tuple(List.of(), List.of("empty/")));
     });
@@ -325,7 +341,7 @@ class Blobs extends Support {
       eq(tuple(w.isDone(), w.getTotalBytesCopied(), w.getBlobSize()), tuple(false, (long) MB, (long) DATA.length));
       w.copyChunk();
       eq(tuple(w.isDone(), w.getTotalBytesCopied()), tuple(false, 2L * MB));
-      CopyWriter restored = w.capture().restore(); // a serialized state fails with a NullPointerException in the SDK
+      CopyWriter restored = GRPC ? w : w.capture().restore(); // not in the gRPC transport; a serialized state fails with a NullPointerException in the SDK
       eq(restored.getResult().getContent(), DATA);
       eq(tuple(restored.isDone(), restored.getTotalBytesCopied()), tuple(true, (long) DATA.length));
     });
@@ -419,6 +435,7 @@ class Blobs extends Support {
       Bucket b = bucket(info("retention"), BucketTargetOption.enableObjectRetention(true));
       var until = OffsetDateTime.now(ZoneOffset.UTC).plusHours(1);
       Blob o = gcs.create(blob(b, "o").setRetention(Retention.newBuilder().setMode(Retention.Mode.valueOfStrict("Unlocked")).setRetainUntilTime(until).build()).build(), bytes("x")).reload();
+      if (GRPC && o.getRetention() == null) throw new Verdict("na", "BlobInfo.getRetention and overrideUnlockedRetention are only for the HTTP transport, the gRPC one drops the retention");
       eq(tuple(o.getRetention().getMode(), Duration.between(o.getRetention().getRetainUntilTime(), until).abs().toSeconds()), tuple(Retention.Mode.UNLOCKED, 0L));
       check(o.getRetentionExpirationTimeOffsetDateTime() != null, "retentionExpirationTime");
       raises(403, o::delete);
@@ -470,8 +487,9 @@ class Blobs extends Support {
       r.seek(5);
       eq(readAll(r.limit(10)), slice(DATA, 5, 10));
       Uploads.write(put(b, "p").writer(BlobWriteOption.encryptionKey(base64(RAW_KEY))), DATA);
-      b.create("q", Uploads.unseekable(DATA), Bucket.BlobWriteOption.encryptionKey(KEY));
-      for (String n : List.of("p", "q")) eq(gcs.readAllBytes(id(b, n), Storage.BlobSourceOption.decryptionKey(KEY)), DATA);
+      b.create("q", Uploads.unseekable(Uploads.STREAMED), Bucket.BlobWriteOption.encryptionKey(KEY));
+      eq(gcs.readAllBytes(id(b, "p"), Storage.BlobSourceOption.decryptionKey(KEY)), DATA);
+      eq(gcs.readAllBytes(id(b, "q"), Storage.BlobSourceOption.decryptionKey(KEY)), Uploads.STREAMED);
     });
 
     feature("csek.compose_copy", () -> {

@@ -935,7 +935,11 @@ void others() {
     na('transfer.$f', 'no transfer helpers');
   }
   for (final f in ['folder.crud', 'folder.rename', 'managed_folder.crud']) {
-    na(f, 'no folder methods on Storage or Bucket');
+    na(f, 'no folder methods on Storage or Bucket, and no storage control package for Dart on pub.dev');
+  }
+  na('folder.storage_layout', 'no storageLayout method on Storage or Bucket, and no storage control package for Dart on pub.dev');
+  for (final f in ['append.upload', 'append.takeover', 'read.multi_range']) {
+    na(f, 'no gRPC transport in google_cloud_storage, and no gRPC storage package for Dart on pub.dev');
   }
 
   feature('client.emulator_env', () async {
@@ -965,13 +969,13 @@ void others() {
 
   feature('client.retry', () async {
     final b = await filled('retry', ['retry-me']);
-    await fault({'method': 'GET', 'path': 'retry/o/retry-me', 'status': 503, 'times': 2});
+    await fault({'method': 'GET', 'path': 'dart-retry/o/retry-me', 'status': 503, 'times': 2});
     eq((await b.object('retry-me').metadata()).size, big(4));
-    await fault({'method': 'POST', 'path': 'retry/o?uploadType=multipart', 'status': 503, 'times': 2});
+    await fault({'method': 'POST', 'path': 'dart-retry/o?uploadType=multipart', 'status': 503, 'times': 2});
     await b.object('o').upload(small, ifGenerationMatch: BigInt.zero);
 
     // Without a precondition an upload is not idempotent, so only an explicit policy retries it.
-    await fault({'method': 'POST', 'path': 'name=plain', 'status': 503});
+    await fault({'method': 'POST', 'path': 'dart-retry/o?', 'status': 503});
     await raises<ServiceUnavailableException>(() => b.object('plain').upload(small));
     final quick = ExponentialRetry(
       retryIf: isTransientError,
@@ -982,15 +986,15 @@ void others() {
       maxRetryInterval: const Duration(seconds: 5),
     );
     eq((quick.delays().length, quick.isRetryable(http.ClientException('')), noRetry.isRetryable(http.ClientException(''))), (1, true, false));
-    await fault({'method': 'POST', 'path': 'name=plain', 'status': 503});
+    await fault({'method': 'POST', 'path': 'dart-retry/o?', 'status': 503});
     await b.object('plain').upload(small, retry: quick);
-    await fault({'method': 'GET', 'path': 'retry/o/plain', 'status': 503, 'times': 2});
+    await fault({'method': 'GET', 'path': 'dart-retry/o/plain', 'status': 503, 'times': 2});
     await raises<ServiceUnavailableException>(() => b.object('plain').metadata(retry: quick));
-    await fault({'method': 'GET', 'path': 'retry/o/plain', 'status': 429});
+    await fault({'method': 'GET', 'path': 'dart-retry/o/plain', 'status': 429});
     await b.object('plain').metadata(retry: const ExponentialRetry.onCodes([Code.resourceExhausted], initialDelay: Duration.zero));
 
     // A chunk of a resumable upload fails, the sink asks for the persisted range and goes on.
-    await fault({'method': 'PUT', 'path': 'name=chunks', 'status': 503});
+    await fault({'method': 'PUT', 'path': 'dart-retry/o?', 'status': 503});
     final sink = storage.uploadObjectFromSink(b.name, 'chunks');
     await sink.addStream(Stream.value(data));
     eq((await sink.close()).size, big(data.length));
@@ -1000,7 +1004,7 @@ void others() {
   feature('client.retry_download', () async {
     final b = await bucket('retry-down');
     await b.object('broken').upload(data);
-    await fault({'method': 'GET', 'path': '/broken', 'truncate': mb});
+    await fault({'method': 'GET', 'path': 'dart-retry-down/o/broken', 'truncate': mb});
     eq(await b.object('broken').download(), data);
   }, note: 'the SDK downloads again from the start instead of resuming');
 
