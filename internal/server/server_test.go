@@ -559,6 +559,15 @@ func TestCustomerEncryption(t *testing.T) {
 	e.want(400, "GET", "/bkt/o", "", hdr("X-Goog-", k, "bogus")...)
 	e.want(200, "POST", "/storage/v1/b/bkt/o/o/rewriteTo/b/bkt/o/plain", "", hdr("X-Goog-Copy-Source-", k, s1)...)
 	eq(t, "decrypted copy", e.want(200, "GET", "/bkt/plain", "").body, "secret")
+
+	// A customer-supplied and a Cloud KMS key exclude each other.
+	kms := "KmsKeyName=projects/p/locations/l/keyRings/r/cryptoKeys/k"
+	both := append(hdr("X-Goog-Copy-Source-", k, s1), hdr("X-Goog-", k2, s2)...)
+	e.want(400, "POST", "/storage/v1/b/bkt/o/o/rewriteTo/b/bkt/o/both?destination"+kms, "", both...)
+	e.want(400, "POST", "/upload/storage/v1/b/bkt/o?uploadType=media&name=both&k"+kms[1:], "x", hdr("X-Goog-", k, s1)...)
+	e.want(404, "GET", "/bkt/both", "")
+	e.want(200, "POST", "/storage/v1/b/bkt/o/o/rewriteTo/b/bkt/o/kms?destination"+kms, "", hdr("X-Goog-Copy-Source-", k, s1)...)
+	eq(t, "copy with a KMS key", e.want(200, "GET", "/bkt/kms", "").body, "secret")
 }
 
 // Requests the PHP library sends.

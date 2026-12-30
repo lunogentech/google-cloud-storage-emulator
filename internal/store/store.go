@@ -431,6 +431,9 @@ func (s *Store) checkPut(p Put) (*bucketState, error) {
 	if len(p.Name) > 1024 || p.Name == "." || p.Name == ".." || strings.ContainsAny(p.Name, "\r\n") || strings.HasPrefix(p.Name, ".well-known/acme-challenge/") {
 		return nil, Invalid("Disallowed object name '%s'.", p.Name)
 	}
+	if p.KeySHA256 != "" && p.KMSKey != "" { // an object is encrypted by one method only
+		return nil, Invalid("An object cannot be encrypted with both a customer-supplied key and a Cloud KMS key.")
+	}
 	var gen, meta int64
 	live := b.find(p.Name, 0)
 	if live != nil {

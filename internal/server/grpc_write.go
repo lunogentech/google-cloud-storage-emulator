@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -264,6 +265,22 @@ func bidiStatus(w writeStatus) *storagepb.BidiWriteObjectResponse {
 	return res
 }
 
+// awaitHalfClose gives the client a moment to close its side after finish_write.
+// The Java library notes only after sending a message that it was the last one, so
+// it takes an object that arrives before that for a protocol error. Its next step
+// is to close its side. Other clients may wait for the object first.
+func awaitHalfClose(st storagepb.Storage_BidiWriteObjectServer) {
+	done := make(chan struct{})
+	go func() {
+		_, _ = st.Recv() // returns at the latest when the call ends
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
 func (g grpcStorage) BidiWriteObject(st storagepb.Storage_BidiWriteObjectServer) error {
 	m, err := st.Recv()
 	if err == nil && (m.GetAppendObjectSpec() != nil || m.GetWriteObjectSpec().GetAppendable()) {
@@ -281,6 +298,9 @@ func (g grpcStorage) BidiWriteObject(st storagepb.Storage_BidiWriteObjectServer)
 		}
 		if err != nil {
 			return err
+		}
+		if w.object != nil && !ended {
+			awaitHalfClose(st)
 		}
 		if ended || w.object != nil || m.StateLookup {
 			if err := st.Send(bidiStatus(w)); err != nil || ended || w.object != nil {
