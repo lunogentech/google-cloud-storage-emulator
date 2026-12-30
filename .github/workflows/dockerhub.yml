@@ -1,0 +1,32 @@
+# Copies .github/dockerhub.md to the overview of the image on Docker Hub. The token needs the
+# permission "Read, Write, Delete" for that, pushing images needs only "Read & Write".
+name: dockerhub
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/dockerhub.md, .github/workflows/dockerhub.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  overview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - env:
+          REPOSITORY: ${{ vars.DOCKERHUB_NAMESPACE }}/${{ github.event.repository.name }}
+          SUMMARY: Local Google Cloud Storage for development and tests. JSON, XML and gRPC API.
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          token=$(jq -n '{identifier: env.DOCKERHUB_USERNAME, secret: env.DOCKERHUB_TOKEN}' |
+            curl -sS --fail-with-body --json @- https://hub.docker.com/v2/auth/token | jq -r .access_token)
+          echo "::add-mask::$token"
+          jq -n --rawfile text .github/dockerhub.md '{description: env.SUMMARY, full_description: $text}' |
+            curl -sS --fail-with-body -X PATCH --json @- -H "Authorization: Bearer $token" \
+              "https://hub.docker.com/v2/repositories/$REPOSITORY/" | jq '{name, is_private, description}'
