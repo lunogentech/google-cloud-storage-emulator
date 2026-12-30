@@ -19,6 +19,13 @@ static class Harness
     public static void Feature(string id, Func<Task> run, string note = null) => features.Add((id, note, run));
     public static void Na(string id, string reason) => Feature(id, () => NoApi(reason));
 
+    /// <summary>A note for Google.Cloud.Storage.V1 4.x only.</summary>
+#if V4
+    public static string Note4(string note) => note;
+#else
+    public static string Note4(string note) => null;
+#endif
+
     /// <summary>The SDK has no public API for the running feature.</summary>
     public static void NoApi(string reason) => throw new NotAvailable(reason);
 

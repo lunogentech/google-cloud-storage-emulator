@@ -1,8 +1,10 @@
 // Result reporting and helpers for the client matrix, see ../PROTOCOL.md.
 // The suites cpp and cpp-grpc are the same program; MATRIX_TRANSPORT decides which client it uses.
+// It also compiles with the last 2.x release; SDK3 is for what only 3.x has.
 #pragma once
 #include "google/cloud/storage/async/client.h"
 #include "google/cloud/storage/client.h"
+#include "google/cloud/version.h"
 #include <chrono>
 #include <fstream>
 #include <iterator>
@@ -12,6 +14,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#define SDK3 (GOOGLE_CLOUD_CPP_VERSION_MAJOR >= 3)
 
 namespace gc = google::cloud;
 namespace gcs = google::cloud::storage;
@@ -120,6 +124,7 @@ extern std::string const HOST, HOST_PORT, PROJECT, PREFIX, SA, DATA, KMS;  // PR
 constexpr std::size_t KB = 1024, MB = 1024 * KB;
 
 Options client_options();  // endpoint, anonymous credentials, project and quick retries
+std::shared_ptr<gc::Credentials> service_account();
 gcs::Client make_client(Options options);
 gcs::Client client();      // a copy of one shared client; copies are cheap and safe to use in parallel
 gcs::AsyncClient async();  // gRPC only, shared as well
@@ -171,6 +176,23 @@ Names names(R&& range) {
 template <class... O>
 Names list(std::string const& bucket, O&&... options) {
   return names(client().ListObjects(bucket, std::forward<O>(options)...));
+}
+
+// Calls body(none, options...) with the request options for each combination of checksums. The body must take them
+// as const: the client moves from Options variables it could change, a second call would get none.
+template <class F>
+void each_checksum(F body) {
+#if SDK3
+  using Algorithm = gcs::ChecksumAlgorithm;
+  for (Algorithm a : {Algorithm::kNone, Algorithm::kCrc32c, Algorithm::kMD5, Algorithm::kCrc32cAndMD5}) {
+    Options options;
+    options.set<gcs::UploadChecksumValidationOption>(a).set<gcs::DownloadChecksumValidationOption>(a);
+    body(a == Algorithm::kNone, options);
+  }
+#else
+  for (bool crc32c : {false, true})
+    for (bool md5 : {false, true}) body(!crc32c && !md5, gcs::DisableCrc32cChecksum(!crc32c), gcs::DisableMD5Hash(!md5));
+#endif
 }
 
 inline bool exists(std::string const& bucket, std::string const& name) {

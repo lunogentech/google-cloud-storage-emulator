@@ -19,7 +19,7 @@ import {
 import {StorageControlClient} from '@google-cloud/storage-control';
 import {GoogleAuth, PassThroughClient} from 'google-auth-library';
 import {grpc} from 'google-gax';
-import {emit, eq, feature, na, notAvailable, raises, run, surface} from './harness.ts';
+import {emit, eq, feature, MAJOR, na, notAvailable, raises, run, surface, version} from './harness.ts';
 
 const HOST = process.env.STORAGE_EMULATOR_HOST!;
 const PROJECT = 'node-project';
@@ -79,7 +79,7 @@ async function fault(f: {method: string; path: string; status?: number; truncate
 
 /** A client whose requests are recorded, and optionally changed, by an interceptor. */
 function intercepted(change = (_: URL) => {}, options: StorageOptions = {}) {
-  const requests: GaxiosOptionsPrepared[] = [];
+  const requests: {url: URL; headers: HeadersInit}[] = [];
   const interceptor: GaxiosInterceptor<GaxiosOptionsPrepared> = {
     resolved: async r => {
       change(r.url);
@@ -87,6 +87,17 @@ function intercepted(change = (_: URL) => {}, options: StorageOptions = {}) {
       return r;
     },
   };
+  if (MAJOR < 9) {
+    // Undocumented. Resumable uploads pass only their headers; other headers are completed later, in the same object.
+    (interceptor as any).request = (r: any) => {
+      if (!r.uri) return r;
+      const url = new URL(`${r.uri}?${new URLSearchParams(r.qs)}`);
+      change(url);
+      r.qs = Object.fromEntries(url.searchParams);
+      requests.push({url, get headers() { return r.headers; }});
+      return r;
+    };
+  }
   return {storage: client({...options, interceptors_: [interceptor]}), requests};
 }
 
@@ -824,7 +835,7 @@ feature('list.prefix', async () => {
 /** Items and common prefixes; the latter are only in the raw response of a single page. */
 async function listing(b: Bucket, query: GetFilesOptions) {
   const [files, , response] = await b.getFiles({...query, autoPaginate: false});
-  return [names(files), (response as {data: {prefixes?: string[]}}).data.prefixes];
+  return [names(files), ((MAJOR < 9 ? response : (response as any).data) as {prefixes?: string[]}).prefixes];
 }
 
 feature('list.delimiter', async () => {
@@ -1049,10 +1060,11 @@ feature('csek.roundtrip', async () => {
   eq(await text(b.file('o').setEncryptionKey(KEY)), 'secret');
   eq(await text(b.file('o'), {encryptionKey: KEY}), 'secret');
   const [m] = await b.file('o', {encryptionKey: KEY}).getMetadata();
-  eq([m.customerEncryption, f.encryptionKeyHeaders?.['x-goog-encryption-key-sha256']], [{encryptionAlgorithm: 'AES256', keySha256: sha256(KEY)}, sha256(KEY)]);
+  eq(m.customerEncryption, {encryptionAlgorithm: 'AES256', keySha256: sha256(KEY)});
+  if (MAJOR >= 9) eq(f.encryptionKeyHeaders?.['x-goog-encryption-key-sha256'], sha256(KEY));
   assert(m.md5Hash && m.crc32c);
   assert(!(await meta(f)).md5Hash, 'hashes need the key');
-});
+}, MAJOR < 9 ? 'File has no encryptionKeyHeaders' : undefined);
 
 feature('csek.wrong_key', async () => {
   const b = await bucket('csek-wrong');
@@ -1068,10 +1080,11 @@ feature('csek.rotate', async () => {
   await f.rotateEncryptionKey(KEY2);
   eq([await text(f), await text(b.file('o', {encryptionKey: KEY2}))], ['secret', 'secret']);
   await raises(400, read(b.file('o', {encryptionKey: KEY})));
-  await f.rotateEncryptionKey({kmsKeyName: KMS, preconditionOpts: {ifGenerationMatch: Number((await meta(f)).generation)}});
+  const again = MAJOR < 8 ? b.file('o', {encryptionKey: KEY2}) : f;
+  await again.rotateEncryptionKey({kmsKeyName: KMS, preconditionOpts: {ifGenerationMatch: Number((await meta(f)).generation)}});
   assert((await meta(f)).kmsKeyName?.startsWith(KMS));
   eq(await text(b.file('o')), 'secret');
-});
+}, MAJOR < 8 ? 'needs a new File between two rotations: the old one keeps sending the customer key next to the KMS key' : undefined);
 
 feature('csek.resumable', async () => {
   const b = await bucket('csek-res');
@@ -1087,10 +1100,11 @@ feature('csek.compose_copy', async () => {
   await f.copy('same');
   eq(await text(b.file('same', {encryptionKey: KEY})), 'x');
   await f.copy(b.file('plain', {encryptionKey: null}));
-  eq(await text(b.file('plain')), 'x');
+  if (MAJOR < 8) await raises(400, read(b.file('plain')));
+  eq(await text(b.file('plain', MAJOR < 8 ? {encryptionKey: KEY} : {})), 'x');
   await f.copy('kms', {destinationKmsKeyName: KMS});
   eq(await text(b.file('kms')), 'x');
-}, 'copy only; Bucket.combine does not send the customer key');
+}, 'copy only; Bucket.combine does not send the customer key' + (MAJOR < 8 ? '; a copy cannot drop the key, encryptionKey: null is ignored' : ''));
 
 // ---- access control ----
 
@@ -1293,8 +1307,8 @@ feature('signed.post_policy', async () => {
   const b = await signing('sig-post');
   const f = b.file('o');
   const [{url, fields}] = await f.generateSignedPostPolicyV4({expires: soon(), conditions: [['content-length-range', 0, 4]], fields: {'x-goog-meta-k': 'v'}});
-  // With a custom endpoint the SDK returns just that endpoint, without the bucket.
-  const target = `${url}/${b.name}`;
+  // Since 9.0 the SDK returns just the custom endpoint, without the bucket.
+  const target = MAJOR < 9 ? url : `${url}/${b.name}`;
   eq([await postForm(target, fields, 'too long'), await postForm(target, fields, 'fine')], [400, 204]);
   eq([(await meta(f)).metadata, await text(f)], [{k: 'v'}, 'fine']);
   const [v2] = await f.generateSignedPostPolicyV2({
@@ -1307,7 +1321,7 @@ feature('signed.post_policy', async () => {
   };
   eq([await postForm(target, form, 'too long'), await postForm(target, form, 'two')], [400, 201]);
   eq([(await meta(f)).metadata, await text(f)], [{k: 'v2'}, 'two']);
-}, 'the bucket is appended to the generated URL, which lacks it with a custom endpoint');
+}, MAJOR < 9 ? undefined : 'the bucket is appended to the generated URL, which lacks it with a custom endpoint');
 
 // ---- other resources ----
 
@@ -1330,7 +1344,8 @@ feature('hmac.crud', async () => {
   const mail = 'node@x.iam.gserviceaccount.com';
   const [key, secret, response] = await storage.createHmacKey(mail);
   const {accessId, state, serviceAccountEmail, projectId, etag, timeCreated, id} = key.metadata;
-  eq([secret.length, response.secret, key.secret, state, serviceAccountEmail, projectId], [40, secret, secret, 'ACTIVE', mail, PROJECT]);
+  eq([secret.length, response.secret, state, serviceAccountEmail, projectId], [40, secret, 'ACTIVE', mail, PROJECT]);
+  if (MAJOR >= 9) eq(key.secret, secret);
   assert(etag && timeCreated && id);
   const ids = async (query: object) => (await storage.getHmacKeys({serviceAccountEmail: mail, ...query}))[0].map(k => k.metadata.accessId);
   eq(await ids({}), [accessId]);
@@ -1343,7 +1358,7 @@ feature('hmac.crud', async () => {
   await again.delete();
   eq((await again.get())[0].metadata.state, 'DELETED');
   eq([await ids({}), await ids({showDeletedKeys: true})], [[], [accessId]]);
-});
+}, MAJOR < 9 ? 'the secret is only returned next to the key, HmacKey has no secret' : undefined);
 
 feature('project.service_account', async () => {
   assert.match((await storage.getServiceAccount())[0].emailAddress!, /@/);
@@ -1398,12 +1413,14 @@ const BIG = Buffer.alloc(33 * MB, DATA);
 function multipartClient() {
   const authClient = new PassThroughClient();
   const requests: string[] = [];
-  authClient.transporter.interceptors.request.add({
+  const gaxios = MAJOR < 8 ? (authClient as any).gaxios as typeof authClient.transporter : authClient.transporter;
+  gaxios.interceptors.request.add({
     resolved: async r => {
-      const [name] = r.url.hostname.split('.');
-      if (r.url.protocol === 'https:') r.url = new URL(`/${name}${r.url.pathname}${r.url.search}`, HOST);
+      const url = new URL(r.url); // a string in 7.x
+      const [name] = url.hostname.split('.');
+      if (url.protocol === 'https:') r.url = new URL(`/${name}${url.pathname}${url.search}`, HOST);
       r.responseType = 'text';
-      requests.push(`${r.method} ${r.url.search.replace(/=[^&]*/g, '')}`);
+      requests.push(`${r.method} ${url.search.replace(/=[^&]*/g, '')}`);
       return r;
     },
   });
@@ -1425,10 +1442,12 @@ feature('transfer.chunked_upload', async () => {
   // A failed part aborts the upload.
   requests.length = 0;
   await fault({method: 'PUT', path: '/tm-mpu-broken?partNumber=2', status: 400});
-  const e = await tm.uploadFileInChunks(path, {...options, uploadName: 'tm-mpu-broken'}).then(() => assert.fail('no error'), e => e);
-  assert(e instanceof MultiPartUploadError);
+  const e = await tm.uploadFileInChunks(path, {...options, uploadName: 'tm-mpu-broken'}).catch(e => e);
+  if (MAJOR < 9) eq(e, undefined);
+  else assert(e instanceof MultiPartUploadError);
   eq([requests.at(-1), await list(b)], ['DELETE ?uploadId', ['o']]);
-}, 'needs an interceptor on the auth client: it redirects the hard-coded https://<bucket>.<host> URL and sets responseType, without which the SDK cannot parse an application/xml response');
+}, 'needs an interceptor on the auth client: it redirects the hard-coded https://<bucket>.<host> URL and sets responseType, without which the SDK cannot parse an application/xml response' +
+  (MAJOR < 9 ? '; after a failed part the SDK aborts the upload, but reports no error' : ''));
 
 feature('transfer.chunked_download', async () => {
   const b = await bucket('tm-ranges');
@@ -1585,9 +1604,9 @@ feature('client.endpoint_option', async () => {
 
 feature('client.error_details', async () => {
   const e = await raises(404, storage.bucket('node-nope').getMetadata());
-  eq([e.code, e.status, e.errors[0].reason], [404, 404, 'notFound']);
+  eq([e.code, e.status, e.errors[0].reason], [404, MAJOR < 9 ? undefined : 404, 'notFound']);
   assert.match(e.message, /does not exist/);
-});
+}, MAJOR < 9 ? 'the HTTP status is only in code, there is no status' : undefined);
 
 /** Own clients: SDK calls switch retries of their client off and on. */
 const retrying = (retryOptions: StorageOptions['retryOptions'] = {}) =>
@@ -1606,21 +1625,27 @@ feature('client.retry', async () => {
   await fault({method: 'POST', path: 'name=retry-always', status: 503, times: 2});
   await retrying({idempotencyStrategy: IdempotencyStrategy.RetryAlways}).file('retry-always').save('x', {resumable: false});
   eq(await list(b), ['retry-always', 'retry-me', 'retry-simple']);
-  for (const options of [{autoRetry: false}, {idempotencyStrategy: IdempotencyStrategy.RetryNever}, {retryableErrorFn: () => false}]) {
+  const never = {idempotencyStrategy: IdempotencyStrategy.RetryNever};
+  for (const options of [{autoRetry: false}, never, {retryableErrorFn: () => false}]) {
     await fault({method: 'GET', path: 'node-retry/o/retry-me', status: 503});
-    await raises(503, retrying(options).file('retry-me').getMetadata());
+    const get = retrying(options).file('retry-me').getMetadata();
+    if (MAJOR < 9 && options === never) await get; // applies to writes only
+    else await raises(503, get);
   }
+  await fault({method: 'POST', path: 'name=retry-never', status: 503});
+  await raises(503, retrying(never).file('retry-never').save('x', {resumable: false, preconditionOpts: {ifGenerationMatch: 0}}));
   await fault({method: 'PUT', path: 'node-retry/o?', status: 503});
   await retrying({idempotencyStrategy: IdempotencyStrategy.RetryConditional}).file('retry-chunk').save(DATA, {chunkSize: MB, preconditionOpts: {ifGenerationMatch: 0}});
   assert((await read(b.file('retry-chunk'))).equals(DATA));
-});
+}, MAJOR < 9 ? 'reads are retried with IdempotencyStrategy.RetryNever too' : undefined);
 
 feature('client.retry_download', async () => {
   const f = await put(await bucket('retry-down'), 'broken', DATA);
   await fault({method: 'GET', path: 'node-retry-down/o/broken', truncate: MB});
-  await assert.rejects(read(f));
+  if (MAJOR < 8) eq(await Promise.race([read(f), sleep(3000, 'waiting')]), 'waiting'); // node-fetch 2 does not notice
+  else await assert.rejects(read(f));
   assert((await read(f)).equals(DATA));
-  notAvailable('createReadStream and download never resume: a connection dropped mid-body is reported as an error');
+  notAvailable(`createReadStream and download never resume: a connection dropped mid-body ${MAJOR < 8 ? 'leaves the call waiting forever' : 'is reported as an error'}`);
 });
 
 feature('client.concurrency', async () => {
@@ -1631,7 +1656,6 @@ feature('client.concurrency', async () => {
 
 // ---- report ----
 
-const {version} = JSON.parse(readFileSync('node_modules/@google-cloud/storage/package.json', 'utf8'));
 emit('sdk', {name: '@google-cloud/storage', version});
 const b = storage.bucket('b');
 surface('Storage', storage, Storage);

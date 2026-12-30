@@ -34,6 +34,14 @@ std::size_t persisted(Upload const& u) {
   return static_cast<std::size_t>(o ? o->size() : std::get<std::int64_t>(state));
 }
 
+bool finalized(std::string const& bucket, std::string const& name) {
+#if SDK3
+  return fresh(bucket, name).has_finalize_time();
+#else  // not in ObjectMetadata
+  return async().Open(gcs::BucketName(bucket), name).get().value().metadata().value().has_finalize_time();
+#endif
+}
+
 std::string text(gcs::ReadPayload const& p) {
   std::string out;
   for (auto part : p.contents()) out.append(part);
@@ -46,6 +54,7 @@ StatusOr<gcs::ReadPayload> all(Download d) { return gcs::ReadAll(std::move(d.fir
 
 // ---- AsyncClient ----
 
+#if SDK3
 ALSO_ASYNC("bucket.get") {
   gcs::BucketName const name(bucket("get-async"));
   auto const b = async().GetBucket(name).get().value();
@@ -57,6 +66,7 @@ ALSO_ASYNC("bucket.get") {
   request.set_if_metageneration_match(9);
   fails(412, async().GetBucket(request).get());
 }
+#endif
 
 ALSO_ASYNC("upload.bytes") {
   auto const b = bucket("up-async");
@@ -93,6 +103,10 @@ ALSO_ASYNC("upload.stream") {
   for (std::size_t i = 0; i < DATA.size(); i += 100'000) write(u, DATA.substr(i, 100'000));
   eq(u.first.Finalize(std::move(u.second)).get().value().size(), static_cast<std::int64_t>(DATA.size()));
   eq(read(b, "o") == DATA, true);
+  // 2.x marks every message of the last payload as the last one, see #16778 of google-cloud-cpp.
+  if (!SDK3) note("AsyncWriter::Finalize(token, payload) of 2.x silently cuts a payload after its first 2 MiB");
+  u = async().StartUnbufferedUpload(gcs::BucketName(b), "unbuffered").get().value();
+  eq(u.first.Finalize(std::move(u.second), gcs::WritePayload(DATA)).get().value().size(), static_cast<std::int64_t>(SDK3 ? DATA.size() : 2 * MB));
 }
 
 ALSO_ASYNC("upload.resume") {
@@ -105,17 +119,23 @@ ALSO_ASYNC("upload.resume") {
     return u.first.UploadId();
   };
   auto const id = start("o");
+  // Flush() of 2.x does not wait for the server, which then may have less.
+  auto const rest = [&](Upload const& u) {
+    auto const size = persisted(u);
+    SDK3 ? eq(size, half) : CHECK(size <= half);
+    return DATA.substr(size);
+  };
+  if (!SDK3) note("AsyncWriter::Flush() of 2.x does not wait for the server; continued at the offset it reports");
   auto u = async().ResumeUnbufferedUpload(id).get().value();
-  eq(persisted(u), half);
   eq(u.first.UploadId(), id);
-  ok(u.first.Finalize(std::move(u.second), gcs::WritePayload(DATA.substr(half))).get().status());
+  write(u, rest(u));
+  ok(u.first.Finalize(std::move(u.second)).get().status());
   eq(read(b, "o") == DATA, true);
   u = async().ResumeUnbufferedUpload(id).get().value();  // an already finished session
   CHECK(!u.second.valid());
   eq(std::get<v2::Object>(u.first.PersistedState()).size(), static_cast<std::int64_t>(DATA.size()));
   u = async().ResumeBufferedUpload(start("buffered")).get().value();
-  eq(persisted(u), half);
-  write(u, DATA.substr(half));
+  write(u, rest(u));
   ok(u.first.Finalize(std::move(u.second)).get().status());
   eq(read(b, "buffered") == DATA, true);
 }
@@ -129,7 +149,9 @@ ALSO_ASYNC("download.stream") {
     auto part = d.first.Read(std::move(d.second)).get().value();
     if (got.empty()) eq(part.first.metadata().value().size(), static_cast<std::int64_t>(DATA.size()));
     if (part.first.size() != 0) eq(part.first.offset(), static_cast<std::int64_t>(got.size()));
+#if SDK3
     eq(part.first.cord_contents().size(), part.first.size());
+#endif
     got += text(part.first);
     d.second = std::move(part.second);
   }
@@ -195,8 +217,10 @@ ALSO_ASYNC("client.retry") {
   broken("WriteObject", 2);
   fails(503, async().InsertObject(name, "o", "data"s, Options{}.set<gcs::AsyncIdempotencyPolicyOption>(gcs::MakeStrictAsyncIdempotencyPolicy)).get());
   ok(async().InsertObject(name, "o", "data"s, always).get().status());  // the second fault
-  broken("GetBucket", 2);
-  ok(async().GetBucket(name, Options{}.set<gcs::AsyncRetryPolicyOption>(gcs::LimitedTimeAsyncRetryPolicy(5s).clone())).get().status());
+  broken("ComposeObject", 2);
+  v2::ComposeObjectRequest::SourceObject source;
+  source.set_name("o");
+  ok(async().ComposeObject(name, "c", {source}, Options(always).set<gcs::AsyncRetryPolicyOption>(gcs::LimitedTimeAsyncRetryPolicy(5s).clone())).get().status());
 }
 
 ALSO_ASYNC("client.retry_download") {
@@ -222,14 +246,14 @@ FEATURE("append.upload") {
   ok(u.first.Flush().get());
   eq(persisted(u), MB);
   auto o = fresh(b, "log");
-  CHECK(!o.has_finalize_time());
+  CHECK(!finalized(b, "log"));
   eq(o.content_type(), "a/b");
   eq(read(b, "log") == DATA.substr(0, MB), true);
   write(u, DATA.substr(MB));
   auto const done = u.first.Finalize(std::move(u.second)).get().value();
   CHECK(done.has_finalize_time());
   o = fresh(b, "log");
-  CHECK(o.has_finalize_time() && o.generation() == done.generation());
+  CHECK(finalized(b, "log") && o.generation() == done.generation());
   eq(o.size(), DATA.size());
   eq(o.crc32c(), crc32c);
   eq(read(b, "log") == DATA, true);
@@ -245,13 +269,13 @@ FEATURE("append.takeover") {
   write(u, "one");
   ok(u.first.Close().get());
   auto const o = fresh(b, "log");
-  CHECK(!o.has_finalize_time());
+  CHECK(!finalized(b, "log"));
   u = async().ResumeAppendableObjectUpload(name, "log", o.generation()).get().value();
   eq(persisted(u), 3U);
   CHECK(!u.first.GetRequestMetadata().headers.empty());
   write(u, "two");
   eq(u.first.Finalize(std::move(u.second), gcs::WritePayload("!"s)).get().value().generation(), o.generation());
-  CHECK(fresh(b, "log").has_finalize_time());
+  CHECK(finalized(b, "log"));
   eq(read(b, "log"), "onetwo!");
 }
 
@@ -262,7 +286,9 @@ FEATURE("read.multi_range") {
   gcs::BucketName const name(b);
   auto const size = static_cast<std::int64_t>(DATA.size());
   auto o = async().Open(name, "o").get().value();
+#if SDK3
   CHECK(o.IsOpen());
+#endif
   eq(o.metadata().value().size(), size);
   auto near = o.Read(5, 100), far = o.Read(MB, 2 * MB), last = o.ReadLast(7), rest = o.ReadFromOffset(size - 10);
   eq(text(all(std::move(last)).value()), DATA.substr(DATA.size() - 7));
@@ -274,7 +300,11 @@ FEATURE("read.multi_range") {
   eq(beyond.status().code(), StatusCode::kOutOfRange);
   // Ranges requested together with the object, and the other options.
   auto const options = Options{}.set<gcs::MaximumRangeSizeOption>(MB).set<gcs::EnableMultiStreamOptimizationOption>(false).set<gcs::ResumePolicyOption>(gcs::StopOnConsecutiveErrorsResumePolicy());
+#if SDK3
   o = async().Open(name, "o", gcs::AsyncClient::InitialReadRanges{{{0, 10}, {MB, 20}}}, options).get().value();
+#else
+  o = async().Open(name, "o", options).get().value();
+#endif
   eq(text(all(o.Read(MB, 20)).value()), DATA.substr(MB, 20));
   eq(text(all(o.Read(0, 10)).value()), DATA.substr(0, 10));
   v2::BidiReadObjectSpec spec;
@@ -320,10 +350,14 @@ FEATURE("folder.crud") {
   fails(409, control().DeleteFolder(folder(b, "a/")));
   ok(control().DeleteFolder(folder(b, "a/b/")));
   fails(404, control().GetFolder(folder(b, "a/b/")));
+#if SDK3
   put(b, "a/x/o");
   ok(control().DeleteFolderRecursive(folder(b, "a/")).get().status());
-  eq(names(control().ListFolders(parent(b))), Names{});
   eq(list(b), Names{});
+#else
+  ok(control().DeleteFolder(folder(b, "a/")));
+#endif
+  eq(names(control().ListFolders(parent(b))), Names{});
 }
 
 FEATURE("folder.rename") {
@@ -340,6 +374,7 @@ FEATURE("folder.rename") {
 
 ALSO_ASYNC("object.contexts") {
   auto const b = bucket("obj-ctx-full");
+#if SDK3
   put(b, "o", "x", gcs::WithObjectMetadata(gcs::ObjectMetadata().set_contexts(gcs::ObjectContexts().upsert("dept", {"hr", {}, {}}))));
   control_v2::ViewObjectFullContextRequest request;
   request.set_name(parent(b) + "/objects/o");
@@ -349,6 +384,16 @@ ALSO_ASYNC("object.contexts") {
   eq(c.key() + "=" + c.value(), "dept=hr");
   request.set_context_key("none");
   fails(404, control().ViewObjectFullContext(request));
+#else
+  v2::WriteObjectRequest request;
+  auto& resource = *request.mutable_write_object_spec()->mutable_resource();
+  resource.set_bucket(gcs::BucketName(b).FullName());
+  resource.set_name("o");
+  (*resource.mutable_contexts()->mutable_custom())["dept"].set_value("hr");
+  eq(async().InsertObject(request, "x"s).get().value().contexts().custom().at("dept").value(), "hr");
+  auto const o = async().Open(gcs::BucketName(b), "o").get().value();
+  eq(o.metadata().value().contexts().custom().at("dept").value(), "hr");
+#endif
 }
 
 FEATURE("managed_folder.crud") {
@@ -358,6 +403,7 @@ FEATURE("managed_folder.crud") {
   eq(control().CreateManagedFolder(parent(b), {}, "m/").value().name(), name);
   eq(control().GetManagedFolder(name).value().metageneration(), 1);
   eq(names(control().ListManagedFolders(parent(b))), Names{name});
+#if SDK3
   control_v2::ManagedFolder m;
   m.set_name(name);
   auto& cache = (*m.mutable_rapid_cache_config()->mutable_policies())["us-central1-a"];
@@ -367,6 +413,7 @@ FEATURE("managed_folder.crud") {
   mask.add_paths("rapid_cache_config");
   eq(control().UpdateManagedFolder(m, mask).value().metageneration(), 2);
   eq(control().GetManagedFolder(name).value().rapid_cache_config().policies().at("us-central1-a").ingest_on_write(), cache.ingest_on_write());
+#endif
   auto const viewer = [](google::iam::v1::Policy p) {
     auto& binding = *p.add_bindings();
     binding.set_role("roles/storage.objectViewer");

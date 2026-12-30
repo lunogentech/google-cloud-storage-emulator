@@ -35,7 +35,10 @@ FEATURE("object.get") {
   CHECK(!o.etag().empty() && !o.self_link().empty());
   CHECK(o.media_link().find("generation=" + std::to_string(gen)) != std::string::npos);
   CHECK(Clock::now() - o.time_created() < 60s && o.updated() >= o.time_created() && o.time_storage_class_updated() >= o.time_created());
-  CHECK(o.time_deleted() == Clock::time_point() && o.has_finalize_time() && o.finalize_time() >= o.time_created());
+  CHECK(o.time_deleted() == Clock::time_point());
+#if SDK3
+  CHECK(o.has_finalize_time() && o.finalize_time() >= o.time_created());
+#endif
   CHECK(o.has_owner() && !o.owner().entity.empty() && !o.acl().empty());
   CHECK(!client().GetObjectMetadata(b, "o", gcs::Projection::NoAcl()).value().has_owner());
 }
@@ -112,6 +115,7 @@ FEATURE("object.custom_time") {
 }
 
 FEATURE("object.contexts") {
+#if SDK3
   auto const b = bucket("obj-ctx");
   put(b, "o", "x", gcs::WithObjectMetadata(gcs::ObjectMetadata().set_contexts(gcs::ObjectContexts().upsert("dept", {"hr", {}, {}}).upsert("tier", {"1", {}, {}}))));
   auto const got = fresh(b, "o").contexts();
@@ -134,6 +138,10 @@ FEATURE("object.contexts") {
   CHECK(fresh(b, "o").has_contexts());
   edit(b, "o", [](auto& m) { m.reset_contexts(); });
   CHECK(!fresh(b, "o").has_contexts());
+#else
+  if (!GRPC) throw NotAvailable("no contexts in ObjectMetadata and ObjectMetadataPatchBuilder of 2.x");
+  note("set and read only: ObjectMetadata of 2.x has no contexts, AsyncClient uploads and returns google.storage.v2.Object");
+#endif
 }
 
 FEATURE("object.delete") {
@@ -205,6 +213,10 @@ FEATURE("retention.object") {
   auto const b = bucket("retention", {}, gcs::EnableObjectRetention(true));
   auto const until = std::chrono::time_point_cast<std::chrono::seconds>(Clock::now()) + 1h;
   put(b, "o");
+  if (GRPC && !SDK3) {
+    fails(400, client().PatchObject(b, "o", Patch().SetRetention({gcs::ObjectRetentionUnlocked(), until})));  // an update without fields
+    throw NotAvailable("the gRPC client of 2.x silently drops ObjectMetadata.retention, SetRetention and OverrideUnlockedRetention");
+  }
   patch(b, "o", Patch().SetRetention({gcs::ObjectRetentionUnlocked(), until}));
   auto const o = fresh(b, "o");
   CHECK(o.has_retention() && o.retention() == (gcs::ObjectRetention{"Unlocked", until}) && o.retention_expiration_time() == until);

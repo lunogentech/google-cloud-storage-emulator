@@ -25,6 +25,7 @@ use Psr\Http\Message\{RequestInterface, ResponseInterface};
 
 define('HOST', getenv('STORAGE_EMULATOR_HOST'));
 const PROJECT = 'php-project';
+define('MAJOR', (int) StorageClient::VERSION);
 const SA = '/fixtures/service-account.json';
 const MB = 1 << 20;
 const KIB256 = 1 << 18;
@@ -403,6 +404,7 @@ feature('config.hierarchical_namespace', function () {
 });
 
 feature('config.ip_filter', function () {
+    MAJOR < 2 && throw new NotAvailable('not in 1.x: its Bucket schema (ServiceDefinition/storage-v1.json) has no ipFilter, and createBucket() drops unknown fields');
     $f = ['mode' => 'Disabled', 'publicNetworkSource' => ['allowedIpCidrRanges' => ['203.0.113.5/32']],
         'vpcNetworkSources' => [['network' => 'projects/p/global/networks/n', 'allowedIpCidrRanges' => ['10.0.0.0/8']]],
         'allowCrossOrgVpcs' => true, 'allowAllServiceAgentAccess' => true];
@@ -471,12 +473,16 @@ feature('upload.stream', function () {
     fclose($w);
     eq([$b->object('written')->info()['contentType'], $b->object('written')->downloadAsString()], ['a/b', DATA]);
     eq([copy(tmp('x'), 'gs://php-up-stream/copy'), file_get_contents('gs://php-up-stream/copy')], [true, 'x']);
-    $x = fopen('gs://php-up-stream/new', 'x');
-    fwrite($x, 'n');
-    fclose($x);
-    eq(file_get_contents('gs://php-up-stream/new'), 'n');
+    if (MAJOR < 2) {
+        eq(@fopen('gs://php-up-stream/new', 'x'), false);
+    } else {
+        $x = fopen('gs://php-up-stream/new', 'x');
+        fwrite($x, 'n');
+        fclose($x);
+        eq(file_get_contents('gs://php-up-stream/new'), 'n');
+    }
     // Appending composes the object with a temporary one; the option flush makes every fflush() visible.
-    $key = $gs(key_('k') + ['flush' => true]);
+    $key = $gs((MAJOR < 2 ? [] : key_('k')) + ['flush' => true]);
     $a = fopen('gs://php-up-stream/log', 'a', false, $key);
     fwrite($a, 'one,');
     fflush($a);
@@ -485,7 +491,7 @@ feature('upload.stream', function () {
     fclose($a);
     file_put_contents('gs://php-up-stream/log', 'three', FILE_APPEND, $key);
     eq([file_get_contents('gs://php-up-stream/log', false, $key), names($b->objects(['prefix' => 'log']))], ['one,two,three', ['log']]);
-});
+}, MAJOR < 2 ? 'the stream wrapper has no mode x, and mode a does not work with a customer key: compose() does not send it' : null);
 
 feature('upload.resumable_chunked', function () {
     $b = bucket('up-chunked');
@@ -543,10 +549,17 @@ feature('upload.kms', function () {
     ok(str_starts_with(fresh(put(bucket('up-kms'), 'o', 'x', ['metadata' => ['kmsKeyName' => KMS]]))['kmsKeyName'], KMS), 'kmsKeyName');
 });
 
+/** Upload options for own checksums; 1.x silently ignores the options md5 and crc32c. */
+function sums(array $sums): array
+{
+    return MAJOR < 2 ? ['metadata' => array_combine(array_map(fn($k) => ['md5' => 'md5Hash'][$k] ?? $k, array_keys($sums)), $sums)] : $sums;
+}
+
 feature('upload.checksum_ok', function () {
     $b = bucket('up-sum');
     $variants = array_map(fn($v) => ['validate' => $v], [true, false, 'md5', 'crc32', 'crc32c']);
-    array_push($variants, ['md5' => base64_encode(md5(DATA, true))], ['crc32c' => crc32c(DATA)], ['md5' => base64_encode(md5(DATA, true)), 'crc32c' => crc32c(DATA)]);
+    $md5 = base64_encode(md5(DATA, true));
+    array_push($variants, sums(['md5' => $md5]), sums(['crc32c' => crc32c(DATA)]), sums(['md5' => $md5, 'crc32c' => crc32c(DATA)]));
     foreach ($variants as $v) {
         foreach ([['resumable' => false], ['resumable' => true, 'chunkSize' => MB]] as $how) {
             eq(put($b, 'o', DATA, $v + $how)->info()['crc32c'], crc32c(DATA));
@@ -558,11 +571,11 @@ feature('upload.checksum_mismatch', function () {
     $b = bucket('up-badsum');
     foreach ([['md5' => base64_encode(str_repeat('0', 16))], ['crc32c' => 'AAAAAA==']] as $bad) {
         foreach ([false, true] as $resumable) {
-            raises(400, fn() => put($b, 'o', 'x', $bad + ['resumable' => $resumable]));
+            raises(400, fn() => put($b, 'o', 'x', sums($bad) + ['resumable' => $resumable]));
             eq($b->object('o')->exists(), false);
         }
     }
-});
+}, MAJOR < 2 ? 'checksums only as metadata md5Hash and crc32c; the options md5 and crc32c are ignored' : null);
 
 feature('upload.precondition_create', function () {
     $b = bucket('up-create');
@@ -671,6 +684,7 @@ feature('download.gzip_raw', function () {
 }, 'with the HTTP client\'s options in restOptions');
 
 feature('download.checksum', function () {
+    MAJOR < 2 && throw new NotAvailable('not in 1.x: Connection\Rest::downloadObject() never looks at X-Goog-Hash, there is no option validate and no HashValidatingStream');
     put(bucket('down-sum'), 'o', DATA);
     $object = function (?string $corrupt = null) {
         $send = HttpHandlerFactory::build();
@@ -769,6 +783,7 @@ feature('object.custom_time', function () {
 });
 
 feature('object.contexts', function () {
+    MAJOR < 2 && throw new NotAvailable('not in 1.x: its Object schema (ServiceDefinition/storage-v1.json) has no contexts, and upload() ignores the option');
     $o = put(bucket('obj-ctx'), 'o', 'x', ['contexts' => ['custom' => ['dept' => ['value' => 'hr'], 'tier' => ['value' => '1']]]]);
     $got = fresh($o)['contexts']['custom'];
     eq([$got['dept']['value'], $got['tier']['value']], ['hr', '1']);
@@ -884,6 +899,7 @@ feature('list.folders_as_prefixes', function () {
 });
 
 feature('list.context_filter', function () {
+    MAJOR < 2 && throw new NotAvailable('not in 1.x: objects.list has no parameter filter in ServiceDefinition/storage-v1.json, so objects() drops it');
     $b = filled('ls-ctx', 'b');
     put($b, 'a', 'x', ['contexts' => ['custom' => ['k' => ['value' => 'v']]]]);
     eq(names($b->objects(['filter' => 'contexts."k"="v"'])), ['a']);
@@ -973,6 +989,7 @@ feature('compose.precondition', function () {
 }, 'source preconditions only by passing the raw sourceObjects; ifGenerationMatch=0 is silently dropped by the SDK (array_filter)');
 
 feature('compose.delete_sources', function () {
+    MAJOR < 2 && throw new NotAvailable('not in 1.x: ComposeRequest has no deleteSourceObjects in ServiceDefinition/storage-v1.json, so compose() drops it');
     $b = filled('compose-del', '1', '2');
     $b->compose(['1', '2'], 'c.txt', ['deleteSourceObjects' => true]);
     eq(names($b->objects()), ['c.txt']);
@@ -1087,10 +1104,15 @@ feature('csek.compose_copy', function () {
     $b = bucket('csek-compose');
     $o = put($b, '1', 'a', key_('k'));
     eq($o->rewrite($b, ['name' => 'plain'])->downloadAsString(), 'a');
-    $c = $b->compose([$o, put($b, '2', 'b', key_('k'))], 'c.txt', key_('k'));
+    $compose = fn() => $b->compose([$o, put($b, '2', 'b', key_('k'))], 'c.txt', key_('k'));
+    if (MAJOR < 2) {
+        raises(400, $compose);
+        return;
+    }
+    $c = $compose();
     eq([$c->downloadAsString(), $b->object('c.txt', key_('k'))->info()['customerEncryption']['keySha256']], ['ab', key_('k')['encryptionKeySHA256']]);
     raises(400, fn() => $b->object('c.txt')->downloadAsString());
-});
+}, MAJOR < 2 ? 'copy only; Bucket.compose does not send the customer key' : null);
 
 // ---- access control ----
 
@@ -1268,8 +1290,9 @@ feature('signed.url_styles', function () {
         ok(str_starts_with($url, $start), $url);
         eq((string) http('GET', $url)->getBody(), 'data');
     }
-    ok(str_starts_with($o->signedUrl(SOON, SIGN + ['bucketBoundHostname' => 'https://cdn.test']), 'https://cdn.test/o?'), 'custom domain');
-}, 'a custom domain is only generated; it needs DNS and a load balancer to be served');
+    $scheme = MAJOR < 2 ? 'http' : 'https';
+    ok(str_starts_with($o->signedUrl(SOON, SIGN + ['bucketBoundHostname' => 'https://cdn.test']), "$scheme://cdn.test/o?"), 'custom domain');
+}, 'a custom domain is only generated; it needs DNS and a load balancer to be served' . (MAJOR < 2 ? '; the scheme of bucketBoundHostname is ignored without the option scheme' : ''));
 
 function form(array $policy, string $data): int
 {
@@ -1361,8 +1384,9 @@ feature('transfer.chunked_upload', function () {
     $parts = str_split(DATA, MB);
     $sources = Promises::unwrap(array_map(fn($i, $p) => $b->uploadAsync($p, ['name' => "o.part$i"]), array_keys($parts), $parts));
     $o = $b->compose($sources, 'o', ['metadata' => ['contentType' => 'a/b'], 'deleteSourceObjects' => true]);
+    MAJOR < 2 && array_map(fn($s) => $s->delete(), $sources);
     eq([$o->downloadAsString(), names($b->objects())], [DATA, ['o']]);
-}, 'no helper; a parallel composite upload put together from uploadAsync() and compose()');
+}, 'no helper; a parallel composite upload put together from uploadAsync() and compose()' . (MAJOR < 2 ? ', which cannot delete the sources' : ''));
 
 feature('transfer.chunked_download', function () {
     $o = put(bucket('tm-ranges'), 'o', DATA);
@@ -1514,7 +1538,8 @@ feature('client.retry', function () {
     fault(['method' => 'POST', 'path' => 'php-retry/o?', 'status' => 503, 'times' => 2]);
     eq(put($b, 'o', 'x', ['ifGenerationMatch' => 0])->downloadAsString(), 'x'); // with the default delays
     // Not idempotent, so only the strategy "always" retries; "never" and retries=0 give up at once.
-    $acl = fn($strategy) => client($fast + ['retryStrategy' => $strategy])->bucket('php-retry')->acl()->add('allUsers', Acl::ROLE_READER);
+    $call = fn($strategy) => MAJOR < 2 ? ['retryStrategy' => $strategy] : [];
+    $acl = fn($strategy) => client($fast + ['retryStrategy' => $strategy])->bucket('php-retry')->acl()->add('allUsers', Acl::ROLE_READER, $call($strategy));
     $fail = ['method' => 'POST', 'path' => 'php-retry/acl', 'status' => 503, 'times' => 1];
     fault($fail);
     raises(503, fn() => $acl(StorageClient::RETRY_IDEMPOTENT));
@@ -1522,15 +1547,25 @@ feature('client.retry', function () {
     eq($acl(StorageClient::RETRY_ALWAYS)['role'], 'READER');
     $fail = ['method' => 'GET', 'path' => 'php-retry/o/retry-me', 'status' => 503, 'times' => 1];
     fault($fail);
-    raises(503, fn() => client(['retryStrategy' => StorageClient::RETRY_NEVER])->bucket('php-retry')->object('retry-me')->info());
+    $never = client($fast + ['retryStrategy' => StorageClient::RETRY_NEVER])->bucket('php-retry')->object('retry-me');
+    if (MAJOR < 2) {
+        eq($never->reload()['size'], '4');
+        fault($fail);
+    }
+    raises(503, fn() => $never->reload($call(StorageClient::RETRY_NEVER)));
     fault($fail);
     raises(503, fn() => client(['retries' => 0])->bucket('php-retry')->object('retry-me')->info());
-});
+}, MAJOR < 2 ? 'the client option retryStrategy is ignored for all but uploads and downloads; it works as an option of a call' : null);
 
 feature('client.retry_download', function () {
     $b = bucket('retry-down');
     put($b, 'broken', DATA);
     fault(['method' => 'GET', 'path' => 'php-retry-down/o/broken', 'truncate' => MB]);
+    if (MAJOR < 2) {
+        throws(Error::class, fn() => $b->object('broken')->downloadAsString());
+        eq($b->object('broken')->downloadAsString(), DATA);
+        throw new NotAvailable('1.x does not resume with Guzzle 8, although it allows it: its listener calls hasResponse(), which the exception no longer has');
+    }
     eq($b->object('broken')->downloadAsString(), DATA);
 });
 

@@ -151,7 +151,12 @@ static class Uploads
         Feature("upload.checksum_ok", () =>
         {
             var b = Bucketed("up-sum");
-            foreach (var mode in new[] { UploadValidationMode.RejectAndThrow, UploadValidationMode.DeleteAndThrow, UploadValidationMode.None })
+#if V4
+            const UploadValidationMode notDeleting = UploadValidationMode.ThrowOnly;
+#else
+            const UploadValidationMode notDeleting = UploadValidationMode.RejectAndThrow;
+#endif
+            foreach (var mode in new[] { notDeleting, UploadValidationMode.DeleteAndThrow, UploadValidationMode.None })
                 Eq(Put(b, "o", Data, new() { UploadValidationMode = mode, ChunkSize = 4 * UploadObjectOptions.MinimumChunkSize }).Crc32c, Crc32c(Data));
             Eq(Put(new Obj { Bucket = b, Name = "own", Crc32c = Crc32c(Small), Md5Hash = Md5(Small) }).Size, 4);
         });
@@ -164,11 +169,19 @@ static class Uploads
             // Data damaged on the way, as in UploadObject_InvalidHash_* of the SDK's integration tests.
             using var client = new StorageClientBuilder { BaseUri = Host, UnauthenticatedAccess = true }.Build();
             client.Service.HttpClient.MessageHandler.AddExecuteInterceptor(new Damage());
+#if V4
+            // The SDK compares the hash of the stored object, and deletes it.
+            var e = Throws<UploadValidationException>(() => client.UploadObject(b, "o", null, new MemoryStream(Small)));
+            Eq((e.ClientSideHash, e.UploadedObject.Crc32c, e.AdditionalFailures), (Crc32c(Small), Crc32c("eata"u8.ToArray()), null));
+            Throws<UploadValidationException>(() => client.UploadObject(b, "kept", null, new MemoryStream(Small), new() { UploadValidationMode = UploadValidationMode.ThrowOnly }));
+            Eq(Read(b, "kept"), "eata"u8.ToArray());
+#else
             Fails(400, () => client.UploadObject(b, "o", null, new MemoryStream(Small)));
+#endif
             Eq(Exists(b, "o"), false);
             client.UploadObject(b, "o", null, new MemoryStream(Small), new() { UploadValidationMode = UploadValidationMode.None });
             Eq(Read(b, "o"), "eata"u8.ToArray());
-        });
+        }, Note4("for data damaged on the way 4.x sends no checksum: it compares the hash of the stored object, and then deletes it"));
 
         Feature("upload.precondition_create", () =>
         {

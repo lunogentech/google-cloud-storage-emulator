@@ -67,6 +67,11 @@ The suite runs in a container built from `<lang>/Dockerfile`:
 
 Run one suite with `test/matrix/run.sh python`, a certain version with `test/matrix/run.sh python@2.19.0`.
 
+`older.txt` lists the older major versions that belong to the matrix. They run from the same sources:
+
+- What the old library lacks is `na`. If only a part of `expect` is missing, assert the rest and add a note.
+- If it behaves differently, assert what it really does behind a small version switch and add a note.
+
 ## Reports
 
 The suites do not write reports themselves. `report/` derives all of them from the lines above, so

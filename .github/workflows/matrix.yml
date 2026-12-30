@@ -1,5 +1,5 @@
-# Runs the client matrix with one job per language. All tools are in the containers of
-# test/matrix/compose.yaml, so a job does the same as test/matrix/run.sh <lang> on a workstation.
+# Runs the client matrix with one job per suite. All tools are in the containers of
+# test/matrix/compose.yaml, so a job does the same as test/matrix/run.sh <suite> on a workstation.
 name: matrix
 
 on:
@@ -34,7 +34,7 @@ jobs:
         with: {persist-credentials: false}
       - id: list
         run: |
-          suites=$(docker compose -f test/matrix/compose.yaml config --services | grep -vx -e gcs -e fixtures | sort | jq -Rnc '[inputs]')
+          suites=$(test/matrix/run.sh --list | jq -Rnc '[inputs | {suite: ., service: split("@")[0], version: (split("@")[1] // "")}]')
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
 
   suite:
@@ -45,19 +45,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.suites.outputs.suites) }}
+        include: ${{ fromJSON(needs.suites.outputs.suites) }}
     env:
       SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Must stay unset for the latest version: its number is in the suite's Dockerfile.
+      - if: ${{ matrix.version }}
+        run: echo "SDK_VERSION=$VERSION" >> "$GITHUB_ENV"
+        env:
+          VERSION: ${{ matrix.version }}
       # Only fills the builder from the cache of earlier runs; run.sh builds whatever is missing.
       - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
           source: test/matrix
           files: compose.yaml
-          targets: ${{ matrix.suite }}
+          targets: ${{ matrix.service }}
           load: true
           set: |
             *.cache-from=type=gha,scope=${{ matrix.suite }}

@@ -10,14 +10,29 @@ Exclusions with their reasons are in each suite's `surface-ignore.txt`.
 748 of 748 methods used, 195 excluded.
 
 
+## cpp-grpc@2.47.1
+
+710 of 710 methods used, 212 excluded.
+
+
 ## cpp
 
 748 of 748 methods used, 195 excluded.
 
 
+## cpp@2.47.1
+
+710 of 710 methods used, 212 excluded.
+
+
 ## csharp
 
 472 of 472 methods used, 70 excluded.
+
+
+## csharp@4.16.0
+
+479 of 479 methods used, 76 excluded.
 
 
 ## dart
@@ -54,7 +69,22 @@ Exclusions with their reasons are in each suite's `surface-ignore.txt`.
 179 of 179 methods used, 105 excluded.
 
 
+## node@7.22.0
+
+185 of 185 methods used, 119 excluded.
+
+
+## node@8.4.0
+
+185 of 185 methods used, 119 excluded.
+
+
 ## php
+
+149 of 149 methods used, 85 excluded.
+
+
+## php@1.51.0
 
 149 of 149 methods used, 85 excluded.
 

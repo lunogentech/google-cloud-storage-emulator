@@ -137,10 +137,10 @@ gcs::Client configured() {
                                    .set<gcs::TransferStallTimeoutOption>(10s)
                                    .set<gcs::DownloadStallTimeoutOption>(10s)
                                    .set<gc::storage_experimental::EnableGrpcMetricsOption>(false));
-  return gcs::Client(Options{}
+  auto options = Options{}
                          .set<gcs::RestEndpointOption>(HOST)
                          .set<gcs::IamEndpointOption>(HOST)
-                         .set<gc::UnifiedCredentialsOption>(gc::MakeServiceAccountCredentialsFromFile(SA))
+                         .set<gc::UnifiedCredentialsOption>(service_account())
                          .set<gcs::ProjectIdOption>(PROJECT)
                          .set<gc::UserAgentProductsOption>({"matrix"})
                          .set<gcs::RetryPolicyOption>(gcs::LimitedTimeRetryPolicy(5s).clone())
@@ -153,8 +153,11 @@ gcs::Client configured() {
                          .set<gcs::DownloadStallMinimumRateOption>(1)
                          .set<gcs::EnableCurlSslLockingOption>(true)
                          .set<gcs::EnableCurlSigpipeHandlerOption>(true)
-                         .set<gc::storage_experimental::HttpVersionOption>("1.1")
-                         .set<gc::storage_experimental::HttpConnectTimeoutOption>(5s));
+                         .set<gc::storage_experimental::HttpVersionOption>("1.1");
+#if SDK3
+  options.set<gc::storage_experimental::HttpConnectTimeoutOption>(5s);
+#endif
+  return gcs::Client(std::move(options));
 }
 }  // namespace
 
@@ -168,6 +171,10 @@ FEATURE("client.endpoint_option") {
   if (GRPC) return;  // all other credentials need TLS
   gcs::Client const token(client_options().set<gc::UnifiedCredentialsOption>(gc::MakeAccessTokenCredentials("token", Clock::now() + 1h)));
   eq(gcs::Client(token).GetBucketMetadata(b).value().name(), b);
+#if !SDK3  // the deprecated configuration
+  auto const old = gcs::ClientOptions(gcs::oauth2::CreateAnonymousCredentials()).set_endpoint(HOST).set_project_id(PROJECT);
+  eq(gcs::Client(old, gcs::LimitedErrorCountRetryPolicy(1)).GetBucketMetadata(b).value().name(), b);
+#endif
 }
 
 FEATURE("client.error_details") {

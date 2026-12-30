@@ -126,6 +126,7 @@ FEATURE("config.default_kms") {
 
 FEATURE("config.encryption_enforcement") {
   auto const modes = [](std::string const& b) {
+#if SDK3
     if (GRPC) {
       note("written with UpdateBucket, as PatchBucket throws a JSON exception without a KMS key; read with AsyncClient::GetBucket, as BucketMetadata lacks the setting");
       auto const e = async().GetBucket(gcs::BucketName(b)).get().value().encryption();
@@ -133,7 +134,10 @@ FEATURE("config.encryption_enforcement") {
       return Names{e.google_managed_encryption_enforcement_config().restriction_mode(), e.customer_managed_encryption_enforcement_config().restriction_mode(),
                    e.customer_supplied_encryption_enforcement_config().restriction_mode()};
     }
-    auto const e = fresh(b).encryption_as_optional().value();
+#else
+    if (GRPC) note("written with UpdateBucket, as PatchBucket throws a JSON exception without a KMS key; read over HTTP, as BucketMetadata over gRPC lacks the setting");
+#endif
+    auto const e = gcs::Client(client_options()).GetBucketMetadata(b).value().encryption_as_optional().value();
     CHECK(e.customer_supplied_encryption_enforcement_config.effective_time > Clock::time_point());
     return Names{e.google_managed_encryption_enforcement_config.restriction_mode, e.customer_managed_encryption_enforcement_config.restriction_mode,
                  e.customer_supplied_encryption_enforcement_config.restriction_mode};
@@ -174,6 +178,10 @@ FEATURE("config.retention_lock") {
 
 FEATURE("config.object_retention") {
   auto const b = bucket("objret", {}, gcs::EnableObjectRetention(true));
+  if (GRPC && !SDK3) {
+    CHECK(!gcs::Client(client_options()).GetBucketMetadata(b).value().has_object_retention());
+    throw NotAvailable("the gRPC client of 2.x silently drops EnableObjectRetention and Bucket.object_retention");
+  }
   CHECK(fresh(b).has_object_retention() && fresh(b).object_retention().enabled);
 }
 

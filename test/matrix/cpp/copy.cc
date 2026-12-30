@@ -113,6 +113,7 @@ FEATURE("compose.precondition") {
   ok(compose(gen, gcs::IfMetagenerationMatch(1)).status());
 }
 
+#if SDK3
 FEATURE("compose.delete_sources") {
   auto const b = bucket("compose-del");
   put(b, "1", "a"), put(b, "2", "b");
@@ -120,6 +121,9 @@ FEATURE("compose.delete_sources") {
   eq(list(b), Names{"c"});
   eq(read(b, "c"), "ab");
 }
+#else
+UNSUPPORTED("compose.delete_sources", "na", "no DeleteSourceObjects option for ComposeObject in 2.x");
+#endif
 
 FEATURE("move.object") {
   auto const b = bucket("move");

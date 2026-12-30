@@ -20,7 +20,9 @@ static class Configuration
                 {
                     Age = 3, CreatedBefore = day, IsLive = false, NumNewerVersions = 2, MatchesPrefix = ["p/"], MatchesSuffix = [".s"], MatchesStorageClass = ["NEARLINE"],
                     DaysSinceCustomTime = 4, CustomTimeBefore = day, DaysSinceNoncurrentTime = 5, NoncurrentTimeBefore = day,
+#if !V4
                     SizeAboveBytes = 6, SizeBelowBytes = 7,
+#endif
                 }),
                 Rule("SetStorageClass", new() { Age = 1 }, StorageClasses.Coldline),
                 Rule("AbortIncompleteMultipartUpload", new() { Age = 1 }),
@@ -28,7 +30,7 @@ static class Configuration
             var b = Bucketed("lifecycle");
             Eq(Change(b, new() { Lifecycle = new() { Rule = rules } }).Lifecycle.Rule, rules);
             Eq(Change(b, new() { Lifecycle = new() { Rule = [] } }).Lifecycle?.Rule?.Count ?? 0, 0);
-        });
+        }, Note4("without the conditions SizeAboveBytes and SizeBelowBytes, which 4.x does not have"));
 
         Feature("config.cors", () =>
         {

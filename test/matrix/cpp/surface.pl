@@ -67,6 +67,7 @@ for my $file (@ARGV) {
     $text =~ s/'(?:[^'\\]|\\.)'/' '/g;
     $text =~ s/^\s*#(?:[^\n]*\\\n)*[^\n]*//gm;
     $text =~ s/GOOGLE_CLOUD_CPP_DEPRECATED\s*\([^()]*\)//g;
+    $text =~ s/\[\[.*?\]\]//gs;
     $text =~ s/^GOOGLE_CLOUD_CPP_INLINE_NAMESPACE_(BEGIN|END)$//gm;
     pos($text) = 0;
     scope('', 1, 0);

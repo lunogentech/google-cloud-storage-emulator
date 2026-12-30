@@ -11,3 +11,5 @@ StorageControlClient\.(cryptoKey|location)Path # format resource names of other 
 StorageControlClient\.(getOperation|listOperationsAsync|cancelOperation|deleteOperation) # raw google.longrunning.Operations, the suite uses checkRenameFolderProgress
 StorageControlClient\.check.*Progress # one of them is tested in folder.rename
 StorageControlClient\.(initialize|getProjectId|universeDomain) # connects lazily; project of the credentials; host of other clouds
+.*\.(requestStream|getRequestInterceptors) # before 9.0: undocumented request layer under all resources
+Storage\.(getProjectId(Async)?|sanitizeEndpoint) # before 9.0: project of the credentials; helper of the constructor

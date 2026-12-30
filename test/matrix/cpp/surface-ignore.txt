@@ -24,3 +24,5 @@ ResumePolicy::\w+ # called by the resume loop of the client; the policies themse
 GrpcMetrics\w+Option # details of the metrics export to Cloud Monitoring, which is switched off
 DirectPathXdsOverInterconnectOption # network path inside Google Cloud
 Enable(Crc32c|MD5)ValidationOption # deprecated, replaced by the tested (Upload|Download)ChecksumValidationOption
+(ClientOptions|ChannelOptions)::\w+|Client::CreateDefaultClient|Oauth2CredentialsOption # only 2.x, deprecated there; set the tested options of google::cloud::Options
+DefaultGrpcClient|GrpcPluginOption # only 2.x, deprecated there; replaced by the tested MakeGrpcClient

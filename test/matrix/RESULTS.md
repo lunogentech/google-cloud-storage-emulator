@@ -7,15 +7,21 @@
 | Suite | Library | Version | ✅ | ❌ | ➖ | 🚫 | Public methods used |
 |---|---|---|---|---|---|---|---|
 | cpp-grpc | google-cloud-cpp storage | 3.15.0 | 131 | 0 | 12 | 0 | 748 of 748 |
+| cpp-grpc@2.47.1 | google-cloud-cpp storage | 2.47.1 | 128 | 0 | 15 | 0 | 710 of 710 |
 | cpp | google-cloud-cpp storage | 3.15.0 | 129 | 0 | 14 | 0 | 748 of 748 |
+| cpp@2.47.1 | google-cloud-cpp storage | 2.47.1 | 127 | 0 | 16 | 0 | 710 of 710 |
 | csharp | Google.Cloud.Storage.V1 | 5.1.0 | 135 | 0 | 8 | 0 | 472 of 472 |
+| csharp@4.16.0 | Google.Cloud.Storage.V1 | 4.16.0 | 135 | 0 | 8 | 0 | 479 of 479 |
 | dart | google_cloud_storage | 0.7.0 | 91 | 0 | 52 | 0 | 253 of 257 |
 | go-grpc | cloud.google.com/go/storage | 1.72.0 | 130 | 0 | 13 | 0 | 189 of 189 |
 | go | cloud.google.com/go/storage | 1.72.0 | 128 | 0 | 15 | 0 | 189 of 189 |
 | java-grpc | google-cloud-storage | 2.82.0 | 123 | 0 | 20 | 0 | 1563 of 1563 |
 | java | google-cloud-storage | 2.82.0 | 132 | 0 | 11 | 0 | 1563 of 1563 |
 | node | @google-cloud/storage | 9.1.0 | 138 | 0 | 5 | 0 | 179 of 179 |
+| node@7.22.0 | @google-cloud/storage | 7.22.0 | 138 | 0 | 5 | 0 | 185 of 185 |
+| node@8.4.0 | @google-cloud/storage | 8.4.0 | 138 | 0 | 5 | 0 | 185 of 185 |
 | php | google/cloud-storage | 2.8.1 | 138 | 0 | 5 | 0 | 149 of 149 |
+| php@1.51.0 | google/cloud-storage | 1.51.0 | 132 | 0 | 11 | 0 | 149 of 149 |
 | python-grpc | google-cloud-storage | 3.18.2 | 48 | 0 | 95 | 0 | 58 of 58 |
 | python | google-cloud-storage | 3.18.2 | 136 | 0 | 7 | 0 | 202 of 215 |
 | ruby | google-cloud-storage | 1.63.1 | 127 | 0 | 16 | 0 | 408 of 408 |
@@ -248,3 +254,69 @@
 | Appendable upload | ✅ | ➖ | ➖ | ➖ | ✅ | ➖ | ✅* | ➖ | ➖ | ➖ | ✅ | ➖ | ➖ | ✅* |
 | Continue an unfinalized object | ✅ | ➖ | ➖ | ➖ | ✅ | ➖ | ✅ | ➖ | ➖ | ➖ | ✅ | ➖ | ➖ | ✅* |
 | Several ranges over one stream | ✅ | ➖ | ➖ | ➖ | ✅ | ➖ | ✅* | ➖ | ➖ | ➖ | ✅* | ➖ | ➖ | ✅ |
+
+## Older major versions
+
+Google still supports these, see [older.txt](older.txt). Only features with a result other than that of the latest version are listed.
+
+### cpp-grpc@2.47.1
+
+| Feature | 3.15.0 | 2.47.1 |
+|---|:-:|:-:|
+| Bucket configuration: Enable object retention | ✅ | ➖ |
+| Uploads: From a stream of unknown length | ✅ | ✅* |
+| Uploads: Continue an interrupted resumable upload | ✅ | ✅* |
+| Object metadata: Object contexts | ✅ | ✅* |
+| Copy, compose, move: Compose and delete sources | ✅ | ➖ |
+| Versioning, soft delete, holds: Object retention | ✅ | ➖ |
+
+### cpp@2.47.1
+
+| Feature | 3.15.0 | 2.47.1 |
+|---|:-:|:-:|
+| Object metadata: Object contexts | ✅ | ➖ |
+| Copy, compose, move: Compose and delete sources | ✅ | ➖ |
+
+### csharp@4.16.0
+
+| Feature | 5.1.0 | 4.16.0 |
+|---|:-:|:-:|
+| Bucket configuration: Lifecycle rules | ✅ | ✅* |
+| Uploads: Wrong checksum | ✅ | ✅* |
+| Signed URLs: V4 resumable start | ✅ | ✅* |
+
+### node@7.22.0
+
+| Feature | 9.1.0 | 7.22.0 |
+|---|:-:|:-:|
+| Encryption: Customer-supplied key | ✅ | ✅* |
+| Encryption: Key rotation | ✅ | ✅* |
+| Signed URLs: V4 POST policy | ✅* | ✅ |
+| Other resources: HMAC keys | ✅ | ✅* |
+| Client behaviour: Error details | ✅ | ✅* |
+| Client behaviour: Automatic retry | ✅ | ✅* |
+
+### node@8.4.0
+
+| Feature | 9.1.0 | 8.4.0 |
+|---|:-:|:-:|
+| Encryption: Customer-supplied key | ✅ | ✅* |
+| Signed URLs: V4 POST policy | ✅* | ✅ |
+| Other resources: HMAC keys | ✅ | ✅* |
+| Client behaviour: Error details | ✅ | ✅* |
+| Client behaviour: Automatic retry | ✅ | ✅* |
+
+### php@1.51.0
+
+| Feature | 2.8.1 | 1.51.0 |
+|---|:-:|:-:|
+| Bucket configuration: IP filter | ✅ | ➖ |
+| Uploads: From a stream of unknown length | ✅ | ✅* |
+| Uploads: Wrong checksum | ✅ | ✅* |
+| Downloads: Checksum validation | ✅* | ➖ |
+| Object metadata: Object contexts | ✅ | ➖ |
+| Listing: Filter by object context | ✅ | ➖ |
+| Copy, compose, move: Compose and delete sources | ✅ | ➖ |
+| Encryption: Customer key with copy or compose | ✅ | ✅* |
+| Client behaviour: Automatic retry | ✅ | ✅* |
+| Client behaviour: Retry of a broken download | ✅ | ➖ |

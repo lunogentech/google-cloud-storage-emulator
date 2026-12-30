@@ -7,7 +7,7 @@ namespace {
 // Only signs. A gRPC client with this key would try TLS on the plain text port, and
 // its threads race with the cleanup of OpenSSL at exit (double free).
 gcs::Client signer() {
-  static gcs::Client const shared(client_options().set<gc::UnifiedCredentialsOption>(gc::MakeServiceAccountCredentialsFromFile(SA)));
+  static gcs::Client const shared(client_options().set<gc::UnifiedCredentialsOption>(service_account()));
   return shared;
 }
 

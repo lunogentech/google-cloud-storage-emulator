@@ -38,6 +38,7 @@ FEATURE("download.stream") {
   while (r.read(&piece[0], piece.size()) || r.gcount()) got.append(piece, 0, r.gcount());
   ok(r.status());
   eq(got == DATA, true);
+#if SDK3
   // Hedging races a slow request against further ones.
   namespace x = gc::storage_experimental;
   auto hedged = make_client(client_options()
@@ -51,6 +52,7 @@ FEATURE("download.stream") {
                          .set<x::ReadThreadPoolSizeOption>(4)
                          .set<x::HedgingThreadPoolSizeOption>(2));
   eq(slurp(hedged.ReadObject(b, "o")) == DATA, true);
+#endif
 }
 
 FEATURE("download.range") {
@@ -103,16 +105,15 @@ FEATURE("download.gzip_raw") {
 }
 
 FEATURE("download.checksum") {
-  using Algorithm = gcs::ChecksumAlgorithm;
   auto const b = bucket("down-sum");
   put(b, "o", DATA);
-  for (auto a : {Algorithm::kNone, Algorithm::kCrc32c, Algorithm::kMD5, Algorithm::kCrc32cAndMD5}) {
-    auto r = client().ReadObject(b, "o", Options{}.set<gcs::DownloadChecksumValidationOption>(a));
+  each_checksum([&](bool none, auto const&... options) {
+    auto r = client().ReadObject(b, "o", options...);
     eq(std::string(std::istreambuf_iterator<char>(r), {}) == DATA, true);
     ok(r.status());
     eq(r.received_hash(), r.computed_hash());
-    eq(r.computed_hash().empty(), a == Algorithm::kNone);
-  }
+    eq(r.computed_hash().empty(), none);
+  });
   eq(read(b, "o", gcs::DisableMD5Hash(false), gcs::DisableCrc32cChecksum(true)) == DATA, true);
 }
 

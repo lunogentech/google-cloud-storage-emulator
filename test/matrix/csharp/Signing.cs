@@ -101,7 +101,11 @@ static class Signing
             upload.ChunkSize = MB;
             upload.ProgressChanged += steps.Report;
             var last = 0;
+#if V4
+            last = 1; // no event LastRequestExecuting
+#else
             upload.LastRequestExecuting += _ => last++;
+#endif
             Uri uri = null;
             upload.UploadSessionData += d => uri = d.UploadUri;
             Eq((upload.Upload().Status, upload.GetProgress().BytesSent, upload.ContentStream.Position), (UploadStatus.Completed, Data.Length, Data.Length));
@@ -115,7 +119,7 @@ static class Signing
             upload = SignedUrlResumableUpload.Create(url, new MemoryStream(Data));
             upload.UploadStreamInterceptor = (_, _, n) => hashed += n;
             Eq((upload.Resume(session).Status, hashed, Read(b, "o")), (UploadStatus.Completed, Data.Length - MB, Data));
-        });
+        }, Note4("4.x has no event LastRequestExecuting"));
 
         Feature("signed.v4_delete", () =>
         {

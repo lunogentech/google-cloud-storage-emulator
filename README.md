@@ -127,6 +127,11 @@ Google publishes ten client libraries. Each has a test suite covering the same 1
 an HTTP and a gRPC transport one for each:
 C++, C#, Dart, Go, Java, Node.js, PHP, Python, Ruby and Rust.
 
+The emulator supports the client versions that Google supports: the latest release and, for [at least twelve
+months](https://opensource.google/documentation/policies/library-breaking-change) after the next major version
+came out, the last release of an older one. [older.txt](test/matrix/older.txt) lists the
+older versions with their dates; they are tested like the current ones. Others may work, but nothing is done for them.
+
 - [Results](test/matrix/RESULTS.md): every feature, every library, with the tested versions
 - [Limitations](test/matrix/LIMITATIONS.md): what cannot be tested or done with an emulator, and why
 
@@ -172,7 +177,7 @@ make discovery  # refresh the API description, then `make check` lists new metho
 - `internal/gen`: gRPC code generated from Google's published protos by `make protos`.
 - `test/matrix`: the client suites, see [PROTOCOL.md](test/matrix/PROTOCOL.md). `compose.yaml` has the
   emulator and one container per language. Every run also writes JUnit XML; `.github/workflows/matrix.yml`
-  runs one job per language and shows the merged matrix on the page of the run.
+  runs one job per suite and shows the merged matrix on the page of the run.
 
 A tag such as `v1.2.3` publishes the image on Docker Hub (`.github/workflows/release.yml`).
 

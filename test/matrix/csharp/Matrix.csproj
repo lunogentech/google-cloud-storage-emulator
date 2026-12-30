@@ -7,6 +7,7 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- CS0618: deprecated credential loaders of UrlSigner are tested too -->
     <NoWarn>$(NoWarn);CS0618</NoWarn>
+    <DefineConstants Condition="$(SdkVersion.StartsWith('4.'))">$(DefineConstants);V4</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Google.Cloud.Storage.V1" Version="[$(SdkVersion)]" />

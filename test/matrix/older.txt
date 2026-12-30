@@ -1,0 +1,11 @@
+# Older major versions that Google still supports: <suite>@<version> <end of support>
+#
+# Google supports the newest release of an older major version for at least twelve months after the next
+# major version came out: https://opensource.google/documentation/policies/library-breaking-change
+# Libraries that are not listed have no older major version within that time. Remove a line when its date has passed.
+cpp-grpc@2.47.1 2027-02-12
+cpp@2.47.1 2027-02-12
+csharp@4.16.0 2027-09-21
+node@7.22.0 2027-08-13
+node@8.4.0 2027-11-12
+php@1.51.0 2027-05-04

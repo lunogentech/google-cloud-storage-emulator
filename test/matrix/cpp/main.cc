@@ -85,6 +85,15 @@ Options client_options() {
       .set<gc::storage_experimental::EnableGrpcMetricsOption>(false);
 }
 
+std::shared_ptr<gc::Credentials> service_account() {
+#if SDK3
+  return gc::MakeServiceAccountCredentialsFromFile(SA);
+#else
+  std::ifstream in(SA);
+  return gc::MakeServiceAccountCredentials({std::istreambuf_iterator<char>(in), {}});
+#endif
+}
+
 gcs::Client make_client(Options options) { return GRPC ? gcs::MakeGrpcClient(std::move(options)) : gcs::Client(std::move(options)); }
 
 gcs::Client client() {

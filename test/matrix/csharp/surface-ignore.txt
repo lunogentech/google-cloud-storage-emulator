@@ -2,3 +2,4 @@ StorageControlClient\..*(Cache|Intelligence).* # Anywhere Cache, Rapid Cache and
 StorageControlClient\.(DefaultEndpoint|DefaultScopes|ServiceMetadata|ShutdownDefaultChannelsAsync) # constants, and cleanup of the channels Create() opens to Google
 StorageControlClient\.(GrpcClient|.*OperationsClient) # the generated clients underneath
 StorageControlClient\.PollOnceDeleteFolderRecursive(Async)? # as PollOnceRenameFolder
+UploadValidationException\.(GetBaseException|GetObjectData|TargetSite|InnerException|HelpLink|HResult) # only in 4.x; inherited from Exception

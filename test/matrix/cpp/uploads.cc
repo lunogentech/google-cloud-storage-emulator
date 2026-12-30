@@ -7,8 +7,9 @@ gcs::ObjectWriteStream& write_all(gcs::ObjectWriteStream& w, std::string const& 
   w.Close();
   return w;
 }
-Options checksums(gcs::ChecksumAlgorithm a) { return Options{}.set<gcs::UploadChecksumValidationOption>(a); }
+#if SDK3
 Options precomputed(std::string crc32c, std::string md5) { return Options{}.set<gcs::PrecomputedChecksumsOption>({std::move(crc32c), std::move(md5)}); }
+#endif
 gcs::ObjectMetadata with_type(std::string const& type) { return gcs::ObjectMetadata().set_content_type(type); }
 }  // namespace
 
@@ -174,19 +175,20 @@ FEATURE("upload.kms") {
 }
 
 FEATURE("upload.checksum_ok") {
-  using Algorithm = gcs::ChecksumAlgorithm;
   auto const b = bucket("up-sum");
   auto const crc32c = gcs::ComputeCrc32cChecksum(DATA), md5 = gcs::ComputeMD5Hash(DATA);
-  for (auto a : {Algorithm::kNone, Algorithm::kCrc32c, Algorithm::kMD5, Algorithm::kCrc32cAndMD5}) {
-    eq(put(b, "o", DATA, checksums(a)).crc32c(), crc32c);
-    auto w = client().WriteObject(b, "stream", checksums(a));
+  each_checksum([&](bool none, auto const&... options) {
+    eq(put(b, "o", DATA, options...).crc32c(), crc32c);
+    auto w = client().WriteObject(b, "stream", options...);
     CHECK(!write_all(w, DATA).bad());
     eq(w.metadata().value().crc32c(), crc32c);
-    eq(w.received_hash().empty(), a == Algorithm::kNone);
-  }
+    eq(w.received_hash().empty(), none);
+  });
+#if SDK3
   eq(put(b, "o", DATA, precomputed(crc32c, md5)).size(), DATA.size());
   auto w = client().WriteObject(b, "stream", precomputed(crc32c, ""));
   eq(write_all(w, DATA).metadata().value().size(), DATA.size());
+#endif
   // The older options.
   eq(put(b, "o", DATA, gcs::MD5HashValue(md5), gcs::Crc32cChecksumValue(crc32c)).size(), DATA.size());
   eq(put(b, "o", DATA, gcs::EnableMD5Hash(), gcs::DisableCrc32cChecksum(true)).size(), DATA.size());
@@ -195,8 +197,12 @@ FEATURE("upload.checksum_ok") {
 FEATURE("upload.checksum_mismatch") {
   auto const b = bucket("up-badsum");
   auto const wrong_md5 = gcs::ComputeMD5Hash("other"), wrong_crc32c = gcs::ComputeCrc32cChecksum("other");
+#if SDK3
   fails(400, client().InsertObject(b, "o", "x", precomputed("", wrong_md5)));
   fails(400, client().InsertObject(b, "o", "x", precomputed(wrong_crc32c, "")));
+#endif
+  fails(400, client().InsertObject(b, "o", "x", gcs::MD5HashValue(wrong_md5)));
+  fails(400, client().InsertObject(b, "o", "x", gcs::Crc32cChecksumValue(wrong_crc32c)));
   auto w = client().WriteObject(b, "o", gcs::Crc32cChecksumValue(wrong_crc32c));
   CHECK(write_all(w, "x").bad());
   fails(400, w.metadata());

@@ -1,5 +1,9 @@
 /** Result reporting for the client matrix, see ../PROTOCOL.md. */
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+export const {version} = JSON.parse(readFileSync('node_modules/@google-cloud/storage/package.json', 'utf8')) as {version: string};
+export const MAJOR = parseInt(version);
 
 class Verdict extends Error {
   status: 'na' | 'blocked';
@@ -45,8 +49,9 @@ async function runOne({id, fn, note}: Test) {
 export async function run() {
   // TransferManager.uploadFileInChunks leaves a failed part unhandled while it still reads the file; that must not end the run.
   process.on('unhandledRejection', e => console.error('---- unhandled rejection\n', e));
+  // Before 9.0 a failed download destroys the agent all clients share, and with it the requests of other tests.
   const queue = tests.values();
-  await Promise.all(Array.from({length: 8}, async () => {
+  await Promise.all(Array.from({length: MAJOR < 9 ? 1 : 8}, async () => {
     for (const t of queue) await runOne(t);
   }));
 }

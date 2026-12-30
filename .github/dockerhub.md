@@ -55,8 +55,8 @@ docker run --rm -p 4443:4443 -v gcs:/data -e GCS_EMULATOR_DATA=/data sykorax/goo
 
 ## Compatibility
 
-Every change is tested with the current versions of Google's libraries for C++, C#, Dart, Go, Java, Node.js,
-PHP, Python, Ruby and Rust:
+Every change is tested with Google's libraries for C++, C#, Dart, Go, Java, Node.js, PHP, Python, Ruby and
+Rust, in their current version and in the older major versions Google still supports:
 [results](https://github.com/lunogentech/google-cloud-storage-emulator/blob/main/test/matrix/RESULTS.md),
 [limitations](https://github.com/lunogentech/google-cloud-storage-emulator/blob/main/test/matrix/LIMITATIONS.md).
 
