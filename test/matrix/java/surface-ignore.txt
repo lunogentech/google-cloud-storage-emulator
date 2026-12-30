@@ -1,0 +1,20 @@
+Storage\.(blobReadSession|blobAppendableUpload) # gRPC transport only, the HTTP client throws UnsupportedOperationException
+BlobWriteSessionConfigs\.(bidiWrite|journaling) # gRPC transport only
+Bucket\.Builder\.clear(GoogleManaged|CustomerManaged|CustomerSupplied)EncryptionEnforcementConfig # does not mark the field as changed, update() sends nothing; the suite sets null instead
+PostPolicyV4\..*\.(setContentLength|addContentLengthCondition) # deprecated, the SDK does nothing in them
+(Blob|BlobInfo)\.Builder\.setTimeStorageClassUpdated(OffsetDateTime)? # output-only field, set by the SDK from responses
+BlobInfo\.ObjectCustomContextPayload\.Builder\.set(Create|Update)Time # output-only fields, set by the SDK from responses
+(Bucket|BucketInfo)\.Builder\.setIsUnreachable # output-only field, set by the SDK from responses
+(Notification|NotificationInfo)\.Builder(Impl)?\.(setEtag|setSelfLink) # output-only fields, set by the SDK from responses
+HmacKey\.(HmacKeyMetadata\.)?Builder\.set.* # HMAC keys are made by the service, the builders are for the SDK's decoder
+(UploadJob|UploadResult|DownloadJob|DownloadResult)\.Builder\..* # results are made by TransferManager
+BaseServiceException\..* # nested classes with which the SDK makes its exceptions
+StorageException\.(translate|translateAndThrow) # converters of the SDK, run by every failing call
+StorageException\.getDebugInfo # error field debugInfo, not in the official description of errors
+Storage\.(BlobField|BucketField)\.(getGrpcName|stripPrefix) # gRPC names and an internal helper
+HttpStorageOptions\.HttpStorageDefaults\..* # default factories read by the SDK's builder
+(HttpStorageOptions|StorageOptions)\.(getDefaultInstance|getUnauthenticatedInstance|defaults|getDefaultProjectId) # look up the machine's project and credentials and always use the public endpoint
+(HttpStorageOptions|StorageOptions)\.getAppEngineAppId # App Engine only
+(HttpStorageOptions|StorageOptions)\.(getFromServiceLoader|newInstance|getRpc|getGoogApiClientLibName) # internal plumbing for all Google Cloud SDKs
+(HttpStorageOptions|StorageOptions)\.hasValidUniverseDomain # compares domains of the credentials, sends no storage request
+(HttpStorageOptions|StorageOptions|ServiceOptions)\.Builder\.setServiceRpcFactory # replaces the HTTP layer under test

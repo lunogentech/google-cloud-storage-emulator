@@ -1,0 +1,20 @@
+(Bucket|Object)Metadata::(re)?set_(id|kind|bucket|location_type|metageneration|generation|object_retention|owner|project_number|self_link|media_link|component_count|crc32c|md5_hash|size|customer_encryption|kms_key_name|retention_expiration_time|(soft_delete|hard_delete|finalize)_time|time_\w+|updated) # assigned by the server, "only intended for mocking" in the headers
+(HmacKeyMetadata|ServiceAccount)::set_(access_id|id|kind|project_id|service_account_email|email_address|time_created|updated) # assigned by the server, only for mocking
+(Bucket|Object)AccessControl::set_(bucket|object|generation|domain|email|entity_id|id|kind|project_team|self_link) # assigned by the server, only for mocking
+(Bucket|Object)AccessControl::entity_id # filled for user and group IDs, which only the real service knows
+ObjectMetadata::set_name|BucketMetadata::set_name|BucketMetadataPatchBuilder::(Set|Reset)Name # names cannot be changed; objects are renamed by a copy
+(Bucket|Object)MetadataPatchBuilder::Reset(Default)?Acl # "the server ignores requests to reset the full ACL", says the header
+BucketMetadataPatchBuilder::ResetHierarchicalNamespace|BucketMetadata::reset_hierarchical_namespace # only possible when a bucket is created
+BucketMetadata::reset_(soft_delete_policy|custom_placement_config) # PatchBucket does not send them; the placement cannot be changed, the policy is reset with the patch builder
+(Bucket|Object)AccessControlPatchBuilder::delete_(entity|role) # both fields are required in an ACL entry
+.*PatchBuilder::BuildPatch|NotificationMetadata::JsonPayloadForInsert # JSON of the request, used by the client itself
+.*IdempotencyPolicy::IsIdempotent|Limited\w+RetryPolicy::(maximum_\w+|OnFailure|IsExhausted|IsPermanentFailure) # called by the retry loop of the client
+LifecycleRule::SetStorageClass(MultiRegional|Regional|DurableReducedAvailability)|MultiRegional|Regional|DurableReducedAvailability # legacy storage classes; the MatchesStorageClass variants are tested
+.*StandardEnterprise|StandardFlexbackupEnterprise # storage classes for allowlisted projects
+(OTelSpanEnrichment|EnableOTelMetrics|EnableOTelDebugMetrics)Option # telemetry for an OpenTelemetry exporter, not for GCS
+SigningAccountDelegates # used by the IAM signBlob API, which is not part of GCS
+AutoFinalize|UseResumableUploadSession|AddExtension(Header|Field)Option # option types, tested through their helper functions
+PublicAccessPreventionUnspecified # deprecated, replaced by PublicAccessPreventionInherited
+version_(major|minor|patch|pre_release)|x_goog_api_client # version numbers and a header value
+ObjectWriteStream::payload # raw response "for debugging only"
+CustomHeader::custom_header_name|PredefinedAcl::HeaderName|PolicyDocumentCondition::elements|TEAM_EDITORS # plain accessors and a constant

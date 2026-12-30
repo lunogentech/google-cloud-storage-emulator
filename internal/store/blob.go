@@ -1,0 +1,145 @@
+package store
+
+import (
+	"bytes"
+	"crypto/md5"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"hash"
+	"hash/crc32"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+// CRC32C computes the checksum used by Cloud Storage.
+func CRC32C(b []byte) uint32 { return crc32.Checksum(b, castagnoli) }
+
+// BlobReader is a random-access view of immutable content.
+type BlobReader interface {
+	io.ReadSeeker
+	io.Closer
+}
+
+type backend interface {
+	create(id string) (io.WriteCloser, error)
+	open(id string) (BlobReader, error)
+	remove(id string)
+}
+
+type memBackend struct {
+	mu sync.RWMutex
+	m  map[string]*bytes.Buffer
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+type memReader struct{ *bytes.Reader }
+
+func (memReader) Close() error { return nil }
+
+func (b *memBackend) create(id string) (io.WriteCloser, error) {
+	buf := &bytes.Buffer{}
+	b.mu.Lock()
+	b.m[id] = buf
+	b.mu.Unlock()
+	return nopWriteCloser{buf}, nil
+}
+
+func (b *memBackend) open(id string) (BlobReader, error) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	buf, ok := b.m[id]
+	if !ok {
+		return nil, fmt.Errorf("blob %s: %w", id, os.ErrNotExist)
+	}
+	return memReader{bytes.NewReader(buf.Bytes())}, nil
+}
+
+func (b *memBackend) remove(id string) {
+	b.mu.Lock()
+	delete(b.m, id)
+	b.mu.Unlock()
+}
+
+type diskBackend struct{ dir string }
+
+func (b diskBackend) create(id string) (io.WriteCloser, error) {
+	return os.OpenFile(filepath.Join(b.dir, id), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+}
+func (b diskBackend) open(id string) (BlobReader, error) { return os.Open(filepath.Join(b.dir, id)) }
+func (b diskBackend) remove(id string)                   { _ = os.Remove(filepath.Join(b.dir, id)) }
+
+// Blob is finished content that is not yet, or already, owned by an object.
+type Blob struct {
+	ID     string
+	Size   int64
+	CRC32C uint32
+	MD5    []byte
+}
+
+// BlobWriter streams new content while hashing it.
+type BlobWriter struct {
+	s    *Store
+	id   string
+	w    io.WriteCloser
+	md5  hash.Hash
+	crc  hash.Hash32
+	size int64
+}
+
+// NewBlob starts writing content. Call Finish or Abort.
+func (s *Store) NewBlob() (*BlobWriter, error) {
+	id := RandomHex(16)
+	w, err := s.blobs.create(id)
+	if err != nil {
+		return nil, err
+	}
+	return &BlobWriter{s: s, id: id, w: w, md5: md5.New(), crc: crc32.New(castagnoli)}, nil
+}
+
+func (w *BlobWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	w.md5.Write(p[:n])
+	w.crc.Write(p[:n])
+	w.size += int64(n)
+	return n, err
+}
+
+// Size is the number of bytes written so far.
+func (w *BlobWriter) Size() int64 { return w.size }
+
+// Finish closes the blob. The caller owns it until it is committed to an
+// object or discarded.
+func (w *BlobWriter) Finish() (*Blob, error) {
+	if err := w.w.Close(); err != nil {
+		w.s.blobs.remove(w.id)
+		return nil, err
+	}
+	return &Blob{ID: w.id, Size: w.size, CRC32C: w.crc.Sum32(), MD5: w.md5.Sum(nil)}, nil
+}
+
+// Abort drops partially written content.
+func (w *BlobWriter) Abort() {
+	_ = w.w.Close()
+	w.s.blobs.remove(w.id)
+}
+
+// Discard drops a finished blob that never became an object.
+func (s *Store) Discard(b *Blob) { s.blobs.remove(b.ID) }
+
+// OpenBlob opens content by ID.
+func (s *Store) OpenBlob(id string) (BlobReader, error) { return s.blobs.open(id) }
+
+// RandomHex returns n random bytes, hex encoded.
+func RandomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

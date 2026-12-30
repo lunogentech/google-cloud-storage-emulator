@@ -1,0 +1,7 @@
+StreamWrapper\.(dir_|url_stat|stream_(open|read|write|eof|tell|stat|flush|close|seek|metadata)).* # called by PHP's file functions, which the suite uses on gs:// paths
+StreamWrapper\.stream_(cast|set_option) # always returns false
+StreamWrapper\.(register|unregister) # used through StorageClient::registerStreamWrapper and unregisterStreamWrapper
+Lifecycle\.(getIterator|offset.*) # used as array access and foreach in config.lifecycle
+.*Iterator\.(next|rewind|valid) # used by every foreach
+SigningHelper\.(sign|v2Sign|v4Sign|v4PostPolicy) # internal class, used through signedUrl and generateSignedPostPolicyV4
+.*\.(expandUri|buildUriWithQuery|formatEncryptionHeaders) # helpers of the SDK in public traits, used by its own calls

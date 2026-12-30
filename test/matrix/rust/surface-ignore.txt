@@ -1,0 +1,8 @@
+^OpenObjectRequest\.set_or_clear_.* # a mock of the user gets this message; requests are built with OpenObject
+^RequestOptions\..* # opaque, only handed to a user's mock
+^Storage(Control)?\.from_stub$ # wraps a user's mock, sends no request
+^Storage\.write_object_(un)?buffered$ # methods of the stub trait, implemented by a user's mock
+^ReadObjectResponse\.from_source$ # builds a response for a user's mock
+^StorageControl\..*_(anywhere|rapid)_caches?$ # gRPC only, and the JSON API's caches are no feature of the matrix
+^StorageControl\..*intelligence.* # Storage Intelligence: gRPC only and not in the storage JSON API
+^StorageControl\.view_object_full_context$ # Storage Intelligence as well

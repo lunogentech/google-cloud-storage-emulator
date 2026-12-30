@@ -1,0 +1,94 @@
+# The client matrix: the emulator and one container per language. Nothing but Docker is needed.
+#
+#   test/matrix/run.sh [lang[@sdk-version] ...]                      run and report (JUnit, Markdown)
+#   docker compose -f test/matrix/compose.yaml up --build python     run one suite and watch its output
+name: gcs-matrix
+
+x-suite: &suite
+  environment:
+    STORAGE_EMULATOR_HOST: http://gcs:4443
+  volumes:
+    - fixtures:/fixtures:ro
+  networks: [matrix]
+  depends_on:
+    gcs: {condition: service_healthy}
+    fixtures: {condition: service_completed_successfully}
+
+# Unset, SDK_VERSION leaves the default of the suite's Dockerfile: the latest release.
+x-args: &args [SDK_VERSION]
+
+services:
+  gcs:
+    build: ../..
+    image: ${IMAGE:-gcs-emulator:dev}
+    environment:
+      GCS_EMULATOR_VERBOSE: "true"
+      GCS_EMULATOR_DOMAIN: gcs
+    networks: [matrix]
+
+  # Writes a throw-away service account for URL signing. The same image makes the reports, see report.sh.
+  fixtures:
+    build: report
+    image: gcs-matrix-report
+    command: [-fixture, /fixtures/service-account.json]
+    volumes:
+      - fixtures:/fixtures
+    network_mode: none
+
+  cpp:
+    <<: *suite
+    build: {context: cpp, args: *args}
+    image: gcs-matrix-cpp:${SDK_VERSION:-latest}
+
+  csharp:
+    <<: *suite
+    build: {context: csharp, args: *args}
+    image: gcs-matrix-csharp:${SDK_VERSION:-latest}
+
+  dart:
+    <<: *suite
+    build: {context: dart, args: *args}
+    image: gcs-matrix-dart:${SDK_VERSION:-latest}
+
+  go:
+    <<: *suite
+    build: {context: go, args: *args}
+    image: gcs-matrix-go:${SDK_VERSION:-latest}
+
+  java:
+    <<: *suite
+    build: {context: java, args: *args}
+    image: gcs-matrix-java:${SDK_VERSION:-latest}
+
+  node:
+    <<: *suite
+    build: {context: node, args: *args}
+    image: gcs-matrix-node:${SDK_VERSION:-latest}
+
+  php:
+    <<: *suite
+    build: {context: php, args: *args}
+    image: gcs-matrix-php:${SDK_VERSION:-latest}
+
+  python:
+    <<: *suite
+    build: {context: python, args: *args}
+    image: gcs-matrix-python:${SDK_VERSION:-latest}
+
+  ruby:
+    <<: *suite
+    build: {context: ruby, args: *args}
+    image: gcs-matrix-ruby:${SDK_VERSION:-latest}
+
+  rust:
+    <<: *suite
+    build: {context: rust, args: *args}
+    image: gcs-matrix-rust:${SDK_VERSION:-latest}
+
+networks:
+  # No route to the internet: a client that ignores the emulator fails instead of reaching Google.
+  matrix:
+    internal: true
+
+volumes:
+  fixtures:

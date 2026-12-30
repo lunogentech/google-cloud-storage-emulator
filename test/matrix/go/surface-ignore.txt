@@ -1,0 +1,10 @@
+storage\.(NewGRPCClient|CheckDirectConnectivitySupported|WithGRPCBidiReads|WithAppendableUploads) # gRPC transport only
+MultiRangeDownloader\..*|ObjectHandle\.NewMultiRangeDownloader|(ObjectHandle|Reader)\.ReadHandle # gRPC bidirectional reads only
+storage\.With(DisableMRDReadChecksum|MinConnections|MaxConnections|TargetPendingBytes|TargetPendingRanges) # options of the MultiRangeDownloader, gRPC only
+Writer\.Flush|ObjectHandle\.NewWriterFromAppendableObject # appendable objects, gRPC only
+Writer\.Abort # unimplemented in the SDK, always returns an error
+storage\.WithDisabledClientMetrics # switches off the metrics of the gRPC client
+experimental\.(WithDirectConnectivityEnforced|WithDirectPathXdsOverInterconnect|WithGRPCKeepalive) # gRPC transport only
+experimental\.WithBufferPool # documented as not supported at the moment, memory of the gRPC parallel upload
+iam\.InternalNewHandle.* # internal constructors, used by BucketHandle.IAM
+transfermanager\.WithPerOpTimeout # broken in the SDK: setOptionsOnContext defers cancel(), so every download fails with "context canceled"

@@ -1,0 +1,13 @@
+name: matrix
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dependencies:
+  google_cloud_storage: SDK_VERSION
+  # Parts of the public API live in these packages; the versions follow from the one above.
+  google_cloud_protobuf: any
+  google_cloud_rpc: any
+  googleapis_auth: any
+  collection: any
+  crypto: any
+  http: any

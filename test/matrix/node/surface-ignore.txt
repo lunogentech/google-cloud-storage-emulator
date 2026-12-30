@@ -1,0 +1,7 @@
+Storage\.showCustomEndpointHint # not in the typings; wording of an internal error message
+Bucket\.getId # wrapped by promisifyAll by mistake: returns a promise that never settles
+Bucket\.createChannel # deprecated object change notifications (objects.watchAll); not in the current API description and not in the emulator
+Channel\.stop # as Bucket.createChannel
+File\.(shouldRetryBasedOnPreconditionAndIdempotencyStrat|getBufferFromReadable) # declared private
+TransferManager\.getPathsFromDirectory # declared private; used by uploadManyFiles with a directory
+CRC32C\.from(Buffer|String|Number) # declared private; reached through CRC32C.from

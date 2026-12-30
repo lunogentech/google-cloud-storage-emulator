@@ -1,0 +1,27 @@
+[package]
+name = "matrix"
+version = "0.0.0"
+edition = "2024"
+default-run = "matrix"
+
+[dependencies]
+google-cloud-storage = { version = "=SDK_VERSION", features = ["unstable-stream"] }
+google-cloud-auth = "1"
+google-cloud-gax = "1"
+google-cloud-iam-v1 = "1"
+google-cloud-type = "1"
+google-cloud-wkt = "1"
+base64 = "0.22"
+bytes = "1"
+crc32c = "0.6"
+flate2 = "1"
+futures = "0.3"
+http = "1"
+md5 = "0.8"
+reqwest = { version = "0.13", default-features = false }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+
+[profile.dev]
+debug = 0

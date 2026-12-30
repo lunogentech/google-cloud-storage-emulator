@@ -1,0 +1,6 @@
+/.cache/
+/bin/
+/data/
+node_modules/
+target/
+__pycache__/

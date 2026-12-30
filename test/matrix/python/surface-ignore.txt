@@ -1,0 +1,6 @@
+.*\.(client|bucket|api_endpoint|current_batch|universe_domain|from_api_repr) # plain accessors and internals
+.*\.(loaded|reload_path|save_path|path|path_helper|validate_predefined|reset|entity_from_dict|add_entity) # plumbing of the SDK, used by the public calls
+Blob\.finalized_time # reads a field the API does not have (finalizedTime instead of timeFinalized)
+Bucket\.clear_lifecyle_rules # misspelled alias of clear_lifecycle_rules
+.*\.user_project # plain accessor
+Client\.create_anonymous_client # needs the public endpoint

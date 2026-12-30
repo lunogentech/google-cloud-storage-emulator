@@ -1,0 +1,5 @@
+.*\.(copyWith|copyWithout) # constructors of the value classes, no request involved
+Code\..* # gRPC status names, constants
+BucketIpFilter\.vpcNetworkSources # its element type has no network name, so a valid source cannot be expressed
+ObjectMetadata\.restoreToken # returned with softDeleted=true on a get only, which the SDK cannot request
+ConfigurationException\.message # raised by the authentication packages, not by storage calls

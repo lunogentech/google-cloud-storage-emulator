@@ -1,0 +1,106 @@
+# Runs the client matrix with one job per language. All tools are in the containers of
+# test/matrix/compose.yaml, so a job does the same as test/matrix/run.sh <lang> on a workstation.
+name: matrix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: make check
+
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.list.outputs.suites }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - id: list
+        run: |
+          suites=$(docker compose -f test/matrix/compose.yaml config --services | grep -vx -e gcs -e fixtures | sort | jq -Rnc '[inputs]')
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+
+  suite:
+    needs: suites
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.suites.outputs.suites) }}
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Only fills the builder from the cache of earlier runs; run.sh builds whatever is missing.
+      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: test/matrix
+          files: compose.yaml
+          targets: ${{ matrix.suite }}
+          load: true
+          set: |
+            *.cache-from=type=gha,scope=${{ matrix.suite }}
+            *.cache-to=type=gha,scope=${{ matrix.suite }},mode=max
+      - run: test/matrix/run.sh "$SUITE"
+        env:
+          MATRIX_OUT: .cache/matrix/ci
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: matrix-${{ matrix.suite }}
+          path: |
+            .cache/matrix/ci/${{ matrix.suite }}.*
+          include-hidden-files: true
+          if-no-files-found: error
+
+  # Merges the logs of all jobs into one matrix, shown on the page of the run.
+  report:
+    needs: suite
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: matrix-*
+          path: .cache/matrix/ci
+          merge-multiple: true
+      - run: test/matrix/report.sh .cache/matrix/ci
+        env:
+          MATRIX_SUMMARY: summary.md
+      - if: ${{ !cancelled() }}
+        run: cat summary.md >> "$GITHUB_STEP_SUMMARY"
+      # Pull requests from forks have no permission to create a check; the summary above still works.
+      - if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+        with:
+          report_paths: .cache/matrix/ci/*.xml
+          check_name: Client matrix
+          require_tests: true
+          job_summary: false

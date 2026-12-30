@@ -1,0 +1,9 @@
+.*\.(gapi=?|to_gapi|action_gapi|condition_gapi) # marked @private: the generated API object behind a class
+Google::Cloud::Storage\.(default_credentials|default_project_id|resolve_project_id) # marked @private, called by Storage.new
+.*\.(changed\?|updates|check_for_.*) # marked @private: change tracking of the update blocks
+Policy::Binding\.(<=>|eql\?|hash) # marked @private: comparison operators
+PolicyV1\.(bindings|version=) # marked @private, only raises: PolicyV3 has it
+PolicyV3\.(roles|add|remove|role|deep_dup) # marked @private, only raises: PolicyV1 has it
+.*\.(lazy\?|to_gs_url) # marked @private
+.*\.freeze # marked @private
+.*\.service=? # internal API
