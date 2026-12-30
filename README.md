@@ -9,16 +9,17 @@ Not affiliated with Google. Do not expose it to untrusted networks: it accepts e
 ## Run
 
 ```sh
-make image                                             # builds gcs-emulator:dev
-docker run --rm -p 4443:4443 gcs-emulator:dev          # in memory
-docker run --rm -p 4443:4443 -v gcs:/data -e GCS_EMULATOR_DATA=/data gcs-emulator:dev   # persistent
+# in memory
+docker run --rm -p 4443:4443 sykorax/google-cloud-storage-emulator
+# persistent
+docker run --rm -p 4443:4443 -v gcs:/data -e GCS_EMULATOR_DATA=/data sykorax/google-cloud-storage-emulator
 ```
 
 ```yaml
 # compose.yaml
 services:
   gcs:
-    image: gcs-emulator:dev
+    image: sykorax/google-cloud-storage-emulator:0.1
     ports: ["4443:4443"]
     environment:
       GCS_EMULATOR_BUCKETS: uploads,exports
@@ -156,6 +157,7 @@ appendable objects and the storage control API.
 Only Docker and make are required.
 
 ```sh
+make image      # builds gcs-emulator:dev
 make check      # gofmt, vet, tests with the race detector
 make matrix     # official clients; one of them: test/matrix/run.sh python, another version: python@VERSION
 make protos     # regenerate the gRPC code
@@ -171,6 +173,8 @@ make discovery  # refresh the API description, then `make check` lists new metho
 - `test/matrix`: the client suites, see [PROTOCOL.md](test/matrix/PROTOCOL.md). `compose.yaml` has the
   emulator and one container per language. Every run also writes JUnit XML; `.github/workflows/matrix.yml`
   runs one job per language and shows the merged matrix on the page of the run.
+
+A tag such as `v1.2.3` publishes the image on Docker Hub (`.github/workflows/release.yml`).
 
 `TestAPICoverage` fails when the discovery document has a method that is neither implemented nor
 listed as unsupported.
